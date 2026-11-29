@@ -5,6 +5,7 @@ import Testing
 /// TAB-133: Firebase usage events — allowlist, opt-out, event list, and
 /// once-per-action at the sink. Call-site coverage lives in
 /// `AnalyticsUsageCallSiteTests`.
+@Suite(.serialized)
 struct AnalyticsServiceTests {
     private static let utc: TimeZone = TimeZone(secondsFromGMT: 0)!
 
