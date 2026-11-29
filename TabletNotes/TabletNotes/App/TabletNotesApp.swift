@@ -17,6 +17,7 @@ import Firebase
 @main
 struct TabletNotesApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     let container: ModelContainer
     let modelContext: ModelContext
     /// Built exactly once, here, for the life of the process (TAB-114).
@@ -28,6 +29,8 @@ struct TabletNotesApp: App {
     /// Scripture reminders (TAB-119): built here, injected into the views and
     /// into SermonService for the delete/archive/sign-out cancels.
     let scriptureReminderScheduler: ScriptureReminderScheduler
+    /// Usage events (TAB-133): built here, injected; never constructed in a view init.
+    let analyticsService: AnalyticsService
     @StateObject private var deepLinkHandler = DeepLinkHandler()
     
     init() {
@@ -105,6 +108,14 @@ struct TabletNotesApp: App {
             verseFetcher: BibleVerseTextFetcher(bibleService: BibleAPIService())
         )
         sermonService.setScriptureReminderScheduler(scriptureReminderScheduler)
+
+        let analytics = AnalyticsService(
+            isEnabled: { SettingsService.shared.analyticsEnabled }
+        )
+        analyticsService = analytics
+        sermonService.setAnalytics(analytics)
+        NoteService.analytics = analytics
+        ScriptureReminderTapRouter.shared.analytics = analytics
     }
 
     var body: some Scene {
@@ -113,11 +124,24 @@ struct TabletNotesApp: App {
                 modelContext: modelContext,
                 sermonService: sermonService,
                 syncService: syncService,
-                scriptureReminderScheduler: scriptureReminderScheduler
+                scriptureReminderScheduler: scriptureReminderScheduler,
+                analyticsService: analyticsService
             )
                 .requiresAuthentication()
                 .environment(\.authManager, AuthenticationManager.shared)
                 .environmentObject(deepLinkHandler)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    switch phase {
+                    case .active:
+                        analyticsService.applicationDidBecomeActive(
+                            entitlementTier: AuthenticationManager.shared.currentUser?.subscriptionTier
+                        )
+                    case .background:
+                        analyticsService.applicationDidEnterBackground()
+                    default:
+                        break
+                    }
+                }
                 .onOpenURL { url in
                     #if canImport(GoogleSignIn)
                     if GIDSignIn.sharedInstance.handle(url) {

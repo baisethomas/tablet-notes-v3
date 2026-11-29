@@ -280,3 +280,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** API auto-deploys on merge; 1.0.1 clients stay safe the moment it does. 1.0.2 clients receive timings only after this client ships. Rows whose JSONB is still null stay untimed until a 1.0.2 recorder pushes. This is not TAB-74 / the persistence rewrite.
 - **Revisit when:** 1.0.1 is out of the wild and the wire can carry a native array, or TAB-74 replaces the sync contract.
 - **Approved by:** owner, via the TAB-40 brief (PR #105). The brief required stringify onto the existing `segments` key.
+
+### D-20261129-1954-firebase-usage-events — Firebase is the usage-event provider
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** TAB-133 usage events go through the already-linked Firebase Analytics SDK, behind `AnalyticsServiceProtocol`. `AnalyticsService` is built once at the app root and injected (D-20260914-0000). The existing Settings "Usage Analytics" switch (`analyticsEnabled`, default on) gates every event. The event list is exactly: `app_opened`, `sermon_opened`, `audio_playback_started`, `search_used`, `note_written`, `recording_started`, `recording_completed`, `notification_opened`. Parameters are only the non-content facts: `service_type`, `is_newest_sermon`, `day_of_week`, `entitlement_tier`. No user id, email, or other identity is sent as a user property. No note text, transcript, summary, title, speaker, search query, or email is sent as a parameter.
+- **Why:** Baise approved Firebase as the provider on 2026-11-29. The SDK was already linked and `FirebaseApp.configure()` already runs in `TabletNotesApp.init`.
+- **Rejected / alternatives:** A different analytics provider — rejected; the owner chose Firebase. Extra events (daily page, responses, screen views) — out of scope. Identity user properties — forbidden by TAB-133.
+- **Consequences:** Client-only. App Store Connect privacy details and the privacy policy stay operator-reserved until TAB-136. `GoogleService-Info.plist` is not added or committed; CI continues to write a placeholder.
+- **Revisit when:** TAB-136 submits, or the owner wants dashboards or additional events.
+- **Approved by:** owner (Baise, 2026-11-29)

@@ -49,6 +49,11 @@ class RecordingService {
     private(set) var lastRecordingSessionId: String?
     private var activeServiceType: String?
 
+    /// Injected by the app root (TAB-133). Nil in tests that do not assert usage events.
+    var analytics: (any AnalyticsServiceProtocol)?
+    /// Entitlement captured at start so stop can log without hopping to the main actor.
+    private var activeEntitlementTier: String?
+
     /// MainAppView supplies its stable session owner for legacy captures that
     /// have no prepared manifest. Resolve it before publishing a stop event.
     @MainActor var fallbackNoteSessionProvider: () -> String? = { nil }
@@ -131,9 +136,10 @@ class RecordingService {
         // @MainActor). The manifest must be written with no suspension point
         // after capture starts, so every await happens BEFORE start().
         let manager = authManager
-        let recordingUserId: UUID? = await MainActor.run {
-            manager.currentUser?.id
+        let recordingIdentity: (userId: UUID?, tier: String) = await MainActor.run {
+            (manager.currentUser?.id, manager.currentUser?.subscriptionTier ?? "free")
         }
+        let recordingUserId = recordingIdentity.userId
         let startedAt = Date()
 
         let started: AudioCaptureEngine.StartedCapture
@@ -167,6 +173,15 @@ class RecordingService {
         audioFileNameSubject.send(started.fileName)
         startDurationTask()
 
+        activeEntitlementTier = recordingIdentity.tier
+        analytics?.logEvent(
+            UsageEvent.recordingStarted.rawValue,
+            parameters: UsageEventParameters.make(
+                serviceType: serviceType,
+                entitlementTier: recordingIdentity.tier
+            )
+        )
+
         if let maxDuration = cachedMaxDuration {
             print("[RecordingService] Started recording with \(Int(maxDuration / 60)) minute limit")
         } else {
@@ -190,6 +205,10 @@ class RecordingService {
     }
 
     func stopRecording() -> URL? {
+        let wasRecording = isRecording
+        let serviceTypeForEvent = activeServiceType
+        let entitlementForEvent = activeEntitlementTier
+
         // Engine stop is synchronous and finalizes the m4a before returning —
         // callers hand the URL straight to the save/transcribe pipeline.
         let currentURL = captureEngine.stop() ?? recordingURL
@@ -209,9 +228,20 @@ class RecordingService {
         // so the save owner falls back to the view session rather than a
         // previous recording's id (TAB-113 round 4).
         activeServiceType = nil
+        activeEntitlementTier = nil
         lastRecordingSessionId = activeRecoverySessionId
         activeRecoverySessionId = nil
         recoveryStore.clear()
+
+        if wasRecording, currentURL != nil {
+            analytics?.logEvent(
+                UsageEvent.recordingCompleted.rawValue,
+                parameters: UsageEventParameters.make(
+                    serviceType: serviceTypeForEvent,
+                    entitlementTier: entitlementForEvent
+                )
+            )
+        }
 
         if let currentURL {
             print("[RecordingService] stopRecording() finalized \(currentURL.lastPathComponent)")

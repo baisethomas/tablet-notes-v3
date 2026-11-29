@@ -50,6 +50,8 @@ struct MainAppView: View {
     private let processingCoordinator = SermonProcessingCoordinator.shared
     /// Built by the app root (TAB-119); nil only in previews.
     private let scriptureReminderScheduler: ScriptureReminderScheduler?
+    /// Built by the app root (TAB-133).
+    private let analyticsService: any AnalyticsServiceProtocol
     private let reminderTapRouter = ScriptureReminderTapRouter.shared
 
     private struct PendingRecordingSave {
@@ -71,10 +73,12 @@ struct MainAppView: View {
         modelContext: ModelContext,
         sermonService: SermonService,
         syncService: SyncService,
-        scriptureReminderScheduler: ScriptureReminderScheduler? = nil
+        scriptureReminderScheduler: ScriptureReminderScheduler? = nil,
+        analyticsService: any AnalyticsServiceProtocol
     ) {
         self.modelContext = modelContext
         self.scriptureReminderScheduler = scriptureReminderScheduler
+        self.analyticsService = analyticsService
         _sermonService = State(initialValue: sermonService)
         _syncService = State(initialValue: syncService)
         _backgroundSyncManager = StateObject(
@@ -285,6 +289,7 @@ struct MainAppView: View {
                 recordingService.fallbackNoteSessionProvider = { [noteSession] in
                     noteSession.sessionId
                 }
+                recordingService.analytics = analyticsService
                 NoteService.liveRecordingSessionProvider = { [recordingService] in
                     recordingService.liveNoteSessionId
                 }
@@ -306,6 +311,9 @@ struct MainAppView: View {
             }
             .onChange(of: reminderTapRouter.pendingSermonId) { _, _ in
                 openSermonFromReminderTapIfPending()
+            }
+            .onChange(of: openedSermonId) { _, newId in
+                logSermonOpenedIfNeeded(newId)
             }
             .onChange(of: authManager.currentUser?.id) { _, newUserId in
                 if newUserId != nil {
@@ -483,6 +491,25 @@ struct MainAppView: View {
         currentScreen = .sermonDetail(id: sermonId)
     }
 
+    private var openedSermonId: UUID? {
+        if case .sermonDetail(let id) = currentScreen { return id }
+        return nil
+    }
+
+    private func logSermonOpenedIfNeeded(_ sermonId: UUID?) {
+        guard let sermonId else { return }
+        let sermons = sermonService.sermons
+        let newestId = sermons.max(by: { $0.date < $1.date })?.id
+        let serviceType = sermons.first(where: { $0.id == sermonId })?.serviceType
+        analyticsService.logEvent(
+            UsageEvent.sermonOpened.rawValue,
+            parameters: UsageEventParameters.make(
+                serviceType: serviceType,
+                isNewestSermon: newestId == sermonId
+            )
+        )
+    }
+
     private func checkTrialStatus() {
         guard let user = authManager.currentUser else { return }
 
@@ -553,7 +580,8 @@ struct MainAppView: View {
                 authManager: authManager,
                 sermonID: sermonID,
                 onBack: { currentScreen = .sermons },
-                scriptureReminders: scriptureReminderScheduler
+                scriptureReminders: scriptureReminderScheduler,
+                analyticsService: analyticsService
             )
         case .sermons:
             SermonListView(
@@ -646,6 +674,7 @@ struct MainAppView: View {
             modelContext: modelContext,
             supabaseService: SupabaseService.shared,
             authService: AuthenticationManager.shared
-        )
+        ),
+        analyticsService: AnalyticsService(backend: NullAnalyticsBackend(), isEnabled: { false })
     )
 } 

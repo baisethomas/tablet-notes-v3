@@ -1,0 +1,111 @@
+import Foundation
+#if canImport(FirebaseAnalytics)
+import FirebaseAnalytics
+#endif
+
+/// Sink used by `AnalyticsService` so tests can record events without Firebase.
+protocol AnalyticsBackend {
+    func logEvent(_ name: String, parameters: [String: Any]?)
+    func setUserProperty(_ value: String?, forName name: String)
+}
+
+struct FirebaseAnalyticsBackend: AnalyticsBackend {
+    func logEvent(_ name: String, parameters: [String: Any]?) {
+        #if canImport(FirebaseAnalytics)
+        Analytics.logEvent(name, parameters: parameters)
+        #endif
+    }
+
+    func setUserProperty(_ value: String?, forName name: String) {
+        #if canImport(FirebaseAnalytics)
+        Analytics.setUserProperty(value, forName: name)
+        #endif
+    }
+}
+
+struct NullAnalyticsBackend: AnalyticsBackend {
+    func logEvent(_ name: String, parameters: [String: Any]?) {}
+    func setUserProperty(_ value: String?, forName name: String) {}
+}
+
+/// Firebase Analytics implementation of `AnalyticsServiceProtocol` (TAB-133).
+///
+/// Built once at the app root and injected. Unknown event names and
+/// disallowed parameter keys are dropped. Identity is never sent as a user
+/// property. The Settings "Usage Analytics" switch (`analyticsEnabled`)
+/// gates every call.
+final class AnalyticsService: AnalyticsServiceProtocol {
+    private let backend: any AnalyticsBackend
+    private let isEnabled: () -> Bool
+    private let entitlementTier: () -> String
+    private let now: () -> Date
+    private let calendar: Calendar
+    private let lock = NSLock()
+    private var didLogCurrentForeground = false
+
+    init(
+        backend: any AnalyticsBackend = FirebaseAnalyticsBackend(),
+        isEnabled: @escaping () -> Bool = { SettingsService.shared.analyticsEnabled },
+        entitlementTier: @escaping () -> String = { "free" },
+        now: @escaping () -> Date = { Date() },
+        calendar: Calendar = Calendar(identifier: .gregorian)
+    ) {
+        self.backend = backend
+        self.isEnabled = isEnabled
+        self.entitlementTier = entitlementTier
+        self.now = now
+        self.calendar = calendar
+    }
+
+    func logEvent(_ name: String, parameters: [String: Any]?) {
+        guard isEnabled() else { return }
+        guard UsageEvent.allowedNames.contains(name) else { return }
+
+        var merged: [String: Any] = parameters ?? [:]
+        if merged[UsageEventParameterKey.dayOfWeek.rawValue] == nil {
+            merged[UsageEventParameterKey.dayOfWeek.rawValue] = UsageEventParameters.dayOfWeek(
+                for: now(),
+                calendar: calendar
+            )
+        }
+        if merged[UsageEventParameterKey.entitlementTier.rawValue] == nil {
+            merged[UsageEventParameterKey.entitlementTier.rawValue] = entitlementTier()
+        }
+
+        let filtered = Dictionary(uniqueKeysWithValues: merged.compactMap { key, value -> (String, Any)? in
+            guard UsageEventParameterKey.allowlist.contains(key) else { return nil }
+            return (key, value)
+        })
+        backend.logEvent(name, parameters: filtered.isEmpty ? nil : filtered)
+    }
+
+    /// TAB-133: never send a user id, email, or other identity as a user property.
+    /// This implementation sends no user properties at all.
+    func setUserProperty(_ value: String?, forName name: String) {
+        guard isEnabled() else { return }
+        if UsageEventIdentity.isBlocked(name) { return }
+        return
+    }
+
+    /// App-opened is logged once per foreground period from the app root
+    /// (not from `MainAppView.init`).
+    func applicationDidBecomeActive(entitlementTier: String? = nil) {
+        lock.lock()
+        let alreadyLogged = didLogCurrentForeground
+        if !alreadyLogged {
+            didLogCurrentForeground = true
+        }
+        lock.unlock()
+        guard !alreadyLogged else { return }
+        logEvent(
+            UsageEvent.appOpened.rawValue,
+            parameters: UsageEventParameters.make(entitlementTier: entitlementTier)
+        )
+    }
+
+    func applicationDidEnterBackground() {
+        lock.lock()
+        didLogCurrentForeground = false
+        lock.unlock()
+    }
+}

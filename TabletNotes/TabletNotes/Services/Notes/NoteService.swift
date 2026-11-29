@@ -40,6 +40,11 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// the note, and the stop then saves nothing (9/6, 9/13).
     static var liveRecordingSessionProvider: () -> String? = { nil }
 
+    /// Injected by the app root (TAB-133). Shared default for `shared(for:)` instances.
+    static var analytics: (any AnalyticsServiceProtocol)?
+    /// Per-instance override so tests do not contend on the static.
+    var analytics: (any AnalyticsServiceProtocol)?
+
     private var isLiveRecordingSession: Bool {
         Self.liveRecordingSessionProvider() == sessionId
     }
@@ -141,8 +146,12 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// the post-stop flush) must not move that marker. A genuine timestamp 0
     /// means the user typed at second zero.
     func upsertPrimaryNote(text: String, timestamp: TimeInterval) {
+        let isNewNote = notes.isEmpty
         guard stagePrimaryNoteText(text, timestamp: timestamp) else { return }
         saveNotesToPersistence()
+        if isNewNote {
+            logNoteWritten()
+        }
         if let note = notes.first {
             print("[NoteService] Saved primary note id=\(note.id), characters=\(note.text.count), timestamp=\(note.timestamp), total=\(notes.count)")
         }
@@ -228,16 +237,21 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         let note = Note(text: text, timestamp: timestamp)
         notes.append(note)
         saveNotesToPersistence()
+        logNoteWritten()
         print("[NoteService] Added note id=\(note.id), characters=\(text.count), timestamp=\(timestamp), total=\(notes.count)")
     }
 
     func updateNote(id: UUID, newText: String) {
         guard !isRetired else { return }
         if let idx = notes.firstIndex(where: { $0.id == id }) {
+            let previous = notes[idx].text
             hasMutatedNotes = true
             notes[idx].text = newText
             notes = notes
             saveNotesToPersistence()
+            if previous != newText {
+                logNoteWritten()
+            }
             print("[NoteService] Updated note id=\(id), characters=\(newText.count), total=\(notes.count)")
         } else {
             print("[NoteService] WARNING: Could not find note with id: \(id) to update")
@@ -281,5 +295,9 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         Self.evictShared(sessionId: sessionId)
         print("[NoteService] Session cleared. Notes count now: \(notes.count)")
         return true
+    }
+
+    private func logNoteWritten() {
+        (analytics ?? Self.analytics)?.logEvent(UsageEvent.noteWritten.rawValue, parameters: nil)
     }
 }
