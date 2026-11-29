@@ -7,6 +7,7 @@ import FirebaseAnalytics
 protocol AnalyticsBackend {
     func logEvent(_ name: String, parameters: [String: Any]?)
     func setUserProperty(_ value: String?, forName name: String)
+    func setAnalyticsCollectionEnabled(_ enabled: Bool)
 }
 
 struct FirebaseAnalyticsBackend: AnalyticsBackend {
@@ -21,11 +22,43 @@ struct FirebaseAnalyticsBackend: AnalyticsBackend {
         Analytics.setUserProperty(value, forName: name)
         #endif
     }
+
+    func setAnalyticsCollectionEnabled(_ enabled: Bool) {
+        // Red-run stub: collection is not tied to the Settings switch yet.
+    }
 }
 
 struct NullAnalyticsBackend: AnalyticsBackend {
     func logEvent(_ name: String, parameters: [String: Any]?) {}
     func setUserProperty(_ value: String?, forName name: String) {}
+    func setAnalyticsCollectionEnabled(_ enabled: Bool) {}
+}
+
+/// Applies the existing Settings `analyticsEnabled` switch to the thread-safe
+/// snapshot and to Firebase collection. App root and view sites share this.
+enum UsageAnalyticsConsent {
+    static func apply(_ enabled: Bool, backend: any AnalyticsBackend) {
+        UsageAnalyticsEnabledSource.shared.update(enabled)
+        // Red-run stub: does not call `backend.setAnalyticsCollectionEnabled`.
+    }
+
+    /// Persisted opt-out must run before `FirebaseApp.configure()` so automatic
+    /// events are not emitted on launch. Red-run stub configures first.
+    static func applyThenConfigure(
+        enabled: Bool,
+        backend: any AnalyticsBackend,
+        configureFirebase: () -> Void
+    ) {
+        configureFirebase()
+        apply(enabled, backend: backend)
+    }
+}
+
+/// Production path write sites call after a tier change that keeps the same user id.
+enum UsageEntitlementSync {
+    static func apply(_ tier: String?) {
+        // Red-run stub: does not refresh `UsageEntitlementSource`.
+    }
 }
 
 /// Thread-safe snapshot of the signed-in user's subscription tier so events

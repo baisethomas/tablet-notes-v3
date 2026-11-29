@@ -218,6 +218,100 @@ struct AnalyticsServiceTests {
         #expect(source.current() == "free")
     }
 
+    @Test func optOutDisablesFirebaseCollectionAndStopsListedEvents() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageAnalyticsEnabledSource.shared.current()
+        defer { UsageAnalyticsEnabledSource.shared.update(previous) }
+
+        UsageAnalyticsConsent.apply(false, backend: backend)
+        let service = AnalyticsService(
+            backend: backend,
+            now: { Self.sunday },
+            calendar: Self.gregorianUTC
+        )
+        for event in UsageEvent.allCases {
+            service.logEvent(event.rawValue, parameters: nil)
+        }
+        service.setUserProperty("abc", forName: "user_id")
+        service.applicationDidBecomeActive()
+
+        #expect(backend.collectionEnabledCalls == [false])
+        #expect(backend.events.isEmpty)
+        #expect(backend.userProperties.isEmpty)
+    }
+
+    @Test func optInReenablesFirebaseCollection() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageAnalyticsEnabledSource.shared.current()
+        defer { UsageAnalyticsEnabledSource.shared.update(previous) }
+
+        UsageAnalyticsConsent.apply(false, backend: backend)
+        UsageAnalyticsConsent.apply(true, backend: backend)
+        let service = AnalyticsService(
+            backend: backend,
+            now: { Self.sunday },
+            calendar: Self.gregorianUTC
+        )
+        service.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+
+        #expect(backend.collectionEnabledCalls == [false, true])
+        #expect(backend.eventNames() == ["search_used"])
+    }
+
+    @Test func persistedOptOutIsAppliedBeforeFirebaseConfigure() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageAnalyticsEnabledSource.shared.current()
+        defer { UsageAnalyticsEnabledSource.shared.update(previous) }
+
+        var collectionAtConfigure: Bool?
+        var configureCallCount = 0
+        UsageAnalyticsConsent.applyThenConfigure(
+            enabled: false,
+            backend: backend,
+            configureFirebase: {
+                configureCallCount += 1
+                collectionAtConfigure = backend.collectionEnabledCalls.last
+            }
+        )
+
+        #expect(configureCallCount == 1)
+        #expect(collectionAtConfigure == false)
+        #expect(backend.collectionEnabledCalls == [false])
+        #expect(UsageAnalyticsEnabledSource.shared.current() == false)
+    }
+
+    @Test func entitlementTierFollowsProductionSyncWhenUserIdUnchanged() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageEntitlementSource.shared.current()
+        defer { UsageEntitlementSource.shared.update(previous) }
+
+        let userId = UUID()
+        let user = User(
+            id: userId,
+            email: "tier-sync@example.com",
+            name: "Tier Sync",
+            subscriptionTier: "free",
+            subscriptionStatus: "free"
+        )
+        UsageEntitlementSource.shared.update(user.subscriptionTier)
+
+        let service = AnalyticsService(
+            backend: backend,
+            now: { Self.sunday },
+            calendar: Self.gregorianUTC
+        )
+        service.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+        #expect(backend.events[0].parameters["entitlement_tier"] == "free")
+
+        user.subscriptionTier = "premium"
+        UsageEntitlementSync.apply(user.subscriptionTier)
+        service.logEvent(UsageEvent.sermonOpened.rawValue, parameters: nil)
+
+        #expect(user.id == userId)
+        #expect(backend.events[1].parameters["entitlement_tier"] == "premium")
+        #expect(backend.events[1].name == "sermon_opened")
+    }
+
     @Test func productionDefaultsReadThreadSafeEnabledSnapshot() {
         let backend = MockAnalyticsBackend()
         let previous = UsageAnalyticsEnabledSource.shared.current()

@@ -12,6 +12,7 @@ final class MockAnalyticsBackend: AnalyticsBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var _events: [LoggedEvent] = []
     private var _userProperties: [(name: String, value: String?)] = []
+    private var _collectionEnabledCalls: [Bool] = []
 
     var events: [LoggedEvent] {
         lock.lock(); defer { lock.unlock() }
@@ -21,6 +22,11 @@ final class MockAnalyticsBackend: AnalyticsBackend, @unchecked Sendable {
     var userProperties: [(name: String, value: String?)] {
         lock.lock(); defer { lock.unlock() }
         return _userProperties
+    }
+
+    var collectionEnabledCalls: [Bool] {
+        lock.lock(); defer { lock.unlock() }
+        return _collectionEnabledCalls
     }
 
     func logEvent(_ name: String, parameters: [String: Any]?) {
@@ -35,6 +41,12 @@ final class MockAnalyticsBackend: AnalyticsBackend, @unchecked Sendable {
     func setUserProperty(_ value: String?, forName name: String) {
         lock.lock()
         _userProperties.append((name, value))
+        lock.unlock()
+    }
+
+    func setAnalyticsCollectionEnabled(_ enabled: Bool) {
+        lock.lock()
+        _collectionEnabledCalls.append(enabled)
         lock.unlock()
     }
 
