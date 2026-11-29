@@ -179,6 +179,24 @@ struct AnalyticsServiceTests {
         #expect(!AudioPlaybackUsage.shouldLogStart(wasPlaying: true))
     }
 
+    @Test func nonRecordingListedEventUsesLiveEntitlementNotHardcodedFree() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageEntitlementSource.shared.current()
+        UsageEntitlementSource.shared.update("premium")
+        defer { UsageEntitlementSource.shared.update(previous) }
+
+        let service = AnalyticsService(
+            backend: backend,
+            isEnabled: { true },
+            now: { Self.sunday },
+            calendar: Self.gregorianUTC
+        )
+        service.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+        #expect(backend.events.count == 1)
+        #expect(backend.events[0].parameters["entitlement_tier"] == "premium")
+        #expect(backend.events[0].name == "search_used")
+    }
+
     @Test func missingEntitlementUsesInjectedProvider() {
         let backend = MockAnalyticsBackend()
         var tier = "premium"

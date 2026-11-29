@@ -292,3 +292,16 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Client-only. App Store Connect privacy details and the privacy policy stay operator-reserved until TAB-136. `GoogleService-Info.plist` is not added or committed; CI continues to write a placeholder.
 - **Revisit when:** TAB-136 submits, or the owner wants dashboards or additional events.
 - **Approved by:** owner (Baise, 2026-11-29)
+
+### D-20261129-2010-firebase-provider-approval-scope — only the Firebase provider was owner-approved
+
+- **Status:** accepted
+- **Impact:** medium
+- **Supersedes:** the recorded-approval scope of D-20261129-1954-firebase-usage-events (that entry is not rewritten)
+- **Date:** 2026-11-29
+- **Decision:** The only owner approval recorded for TAB-133 is Baise approving Firebase as the analytics provider on 2026-11-29. The event list, parameter allowlist, and the existing Settings `analyticsEnabled` switch come from TAB-133 / the brief, not from a separate Baise approval. Do not treat those constraints as owner-approved beyond the issue and brief.
+- **Why:** D-20261129-1954 bundled TAB-133's event list, allowlist, and switch into an owner-approved decision. That overclaims what Baise approved. Append-only correction.
+- **Rejected / alternatives:** Rewriting D-20261129-1954 — forbidden (append-only). Claiming the brief approved anything else — it did not.
+- **Consequences:** Future agents must not expand "Baise approved Firebase" into an approval of product scope beyond the provider choice.
+- **Revisit when:** the owner records a further analytics decision.
+- **Approved by:** agent (correction of recorded-approval scope; no new product decision)

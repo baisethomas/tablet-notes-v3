@@ -137,6 +137,75 @@ struct AnalyticsUsageCallSiteTests {
         #expect(analytics.eventNames() == ["search_used", "search_used"])
     }
 
+    @Test func sermonOpenedLogsOncePerOpenWithoutTitleOrSpeaker() {
+        let analytics = MockAnalyticsService()
+        let older = Sermon(
+            title: "Must not appear",
+            audioFileName: "older.m4a",
+            date: Date(timeIntervalSince1970: 1),
+            serviceType: "Sunday Service",
+            speaker: "Jane Doe"
+        )
+        let newest = Sermon(
+            title: "Also must not appear",
+            audioFileName: "newest.m4a",
+            date: Date(timeIntervalSince1970: 2),
+            serviceType: "Bible Study",
+            speaker: "John Doe"
+        )
+        let sermons = [older, newest]
+
+        UsageEventCallSites.logSermonOpened(analytics: analytics, sermonId: older.id, sermons: sermons)
+        #expect(analytics.eventNames() == ["sermon_opened"])
+        #expect(analytics.events[0].parameters["service_type"] == "Sunday Service")
+        #expect(analytics.events[0].parameters["is_newest_sermon"] == "false")
+        #expect(analytics.events[0].parameters["title"] == nil)
+        #expect(analytics.events[0].parameters["speaker"] == nil)
+
+        UsageEventCallSites.logSermonOpened(analytics: analytics, sermonId: newest.id, sermons: sermons)
+        #expect(analytics.eventNames() == ["sermon_opened", "sermon_opened"])
+        #expect(analytics.events[1].parameters["is_newest_sermon"] == "true")
+        #expect(analytics.events[1].parameters["service_type"] == "Bible Study")
+    }
+
+    @Test func audioPlaybackStartedLogsOncePerTransitionIntoPlaying() {
+        let analytics = MockAnalyticsService()
+        let older = Sermon(
+            title: "Must not appear",
+            audioFileName: "older.m4a",
+            date: Date(timeIntervalSince1970: 1),
+            serviceType: "Sunday Service",
+            speaker: "Jane Doe"
+        )
+        let newest = Sermon(
+            title: "Also must not appear",
+            audioFileName: "newest.m4a",
+            date: Date(timeIntervalSince1970: 2),
+            serviceType: "Bible Study",
+            speaker: "John Doe"
+        )
+
+        UsageEventCallSites.logAudioPlaybackStartedIfNeeded(
+            analytics: analytics,
+            wasPlaying: false,
+            sermon: newest,
+            sermons: [older, newest]
+        )
+        #expect(analytics.eventNames() == ["audio_playback_started"])
+        #expect(analytics.events[0].parameters["service_type"] == "Bible Study")
+        #expect(analytics.events[0].parameters["is_newest_sermon"] == "true")
+        #expect(analytics.events[0].parameters["title"] == nil)
+        #expect(analytics.events[0].parameters["speaker"] == nil)
+
+        UsageEventCallSites.logAudioPlaybackStartedIfNeeded(
+            analytics: analytics,
+            wasPlaying: true,
+            sermon: newest,
+            sermons: [older, newest]
+        )
+        #expect(analytics.eventNames() == ["audio_playback_started"])
+    }
+
     @Test func notificationOpenLogsOncePerTap() {
         let analytics = MockAnalyticsService()
         let router = ScriptureReminderTapRouter()

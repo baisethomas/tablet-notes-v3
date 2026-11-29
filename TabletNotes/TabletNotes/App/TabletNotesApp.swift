@@ -110,11 +110,13 @@ struct TabletNotesApp: App {
         sermonService.setScriptureReminderScheduler(scriptureReminderScheduler)
 
         let analytics = AnalyticsService(
-            isEnabled: { SettingsService.shared.analyticsEnabled }
+            isEnabled: { SettingsService.shared.analyticsEnabled },
+            entitlementTier: { UsageEntitlementSource.shared.current() }
         )
         analyticsService = analytics
         sermonService.setAnalytics(analytics)
         NoteService.analytics = analytics
+        RecordingService.analytics = analytics
         ScriptureReminderTapRouter.shared.analytics = analytics
         UsageEntitlementSource.shared.update(AuthenticationManager.shared.currentUser?.subscriptionTier)
     }

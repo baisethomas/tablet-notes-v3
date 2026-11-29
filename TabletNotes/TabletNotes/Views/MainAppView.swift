@@ -500,15 +500,10 @@ struct MainAppView: View {
 
     private func logSermonOpenedIfNeeded(_ sermonId: UUID?) {
         guard let sermonId else { return }
-        let sermons = sermonService.sermons
-        let newestId = sermons.max(by: { $0.date < $1.date })?.id
-        let serviceType = sermons.first(where: { $0.id == sermonId })?.serviceType
-        analyticsService.logEvent(
-            UsageEvent.sermonOpened.rawValue,
-            parameters: UsageEventParameters.make(
-                serviceType: serviceType,
-                isNewestSermon: newestId == sermonId
-            )
+        UsageEventCallSites.logSermonOpened(
+            analytics: analyticsService,
+            sermonId: sermonId,
+            sermons: sermonService.sermons
         )
     }
 

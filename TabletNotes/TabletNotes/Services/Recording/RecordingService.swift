@@ -49,8 +49,14 @@ class RecordingService {
     private(set) var lastRecordingSessionId: String?
     private var activeServiceType: String?
 
-    /// Injected by the app root (TAB-133). Nil in tests that do not assert usage events.
+    /// App-root default (TAB-133). The view-owned instance may still set
+    /// `analytics` (tests, `MainAppView.onAppear`); production uses this so
+    /// recording events do not wait on first appear.
+    static var analytics: (any AnalyticsServiceProtocol)?
     var analytics: (any AnalyticsServiceProtocol)?
+    private var resolvedAnalytics: (any AnalyticsServiceProtocol)? {
+        analytics ?? Self.analytics
+    }
     /// Entitlement captured at start so stop can log without hopping to the main actor.
     private var activeEntitlementTier: String?
 
@@ -174,7 +180,7 @@ class RecordingService {
         startDurationTask()
 
         activeEntitlementTier = recordingIdentity.tier
-        analytics?.logEvent(
+        resolvedAnalytics?.logEvent(
             UsageEvent.recordingStarted.rawValue,
             parameters: UsageEventParameters.make(
                 serviceType: serviceType,
@@ -234,7 +240,7 @@ class RecordingService {
         recoveryStore.clear()
 
         if wasRecording, currentURL != nil {
-            analytics?.logEvent(
+            resolvedAnalytics?.logEvent(
                 UsageEvent.recordingCompleted.rawValue,
                 parameters: UsageEventParameters.make(
                     serviceType: serviceTypeForEvent,

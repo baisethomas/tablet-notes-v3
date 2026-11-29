@@ -30,7 +30,7 @@ This branch: TAB-133 Firebase usage events. Branched from `main` @ `9088b62` (TA
 
 ## Working on
 
-- TAB-133 [open PR #110] on `cursor/tab-133-firebase-usage-events-cd4c`. `AnalyticsService` implements `AnalyticsServiceProtocol` with the already-linked Firebase Analytics SDK, built once at the app root and injected. Events: `app_opened`, `sermon_opened`, `audio_playback_started`, `search_used`, `note_written`, `recording_started`, `recording_completed`, `notification_opened`. Gated by existing Settings `analyticsEnabled`. Baise approved Firebase on 2026-11-29 (D-20261129-1954). Throwaway red-run draft PR #109 (`cursor/ci-red-tab-133-usage-events-cd4c`) is tests-only; do not merge; Baise will close it.
+- TAB-133 [open PR #110] on `cursor/tab-133-firebase-usage-events-cd4c`. `AnalyticsService` implements `AnalyticsServiceProtocol` with the already-linked Firebase Analytics SDK, built once at the app root and injected. Events: `app_opened`, `sermon_opened`, `audio_playback_started`, `search_used`, `note_written`, `recording_started`, `recording_completed`, `notification_opened`. Gated by existing Settings `analyticsEnabled`. Baise approved Firebase as the provider on 2026-11-29 (D-20261129-1954; scope corrected by D-20261129-2010). Throwaway red-run draft PR #109 (`cursor/ci-red-tab-133-usage-events-cd4c`) is not tests-only: it includes stub `AnalyticsService.swift` / `UsageEvent.swift` (no sink filter, opt-out, or identity guard) and call-site files without action-site logging. Do not merge; Baise will close it.
 - Open PRs as of 2026-11-29, none of them from this workstream until this PR opens: #108 (this brief), #92 (TAB-138), #82 (TAB-118), #86 and #87 (TAB-123), #89 and #90 (briefs). Check each PR for its current state before touching its branch. Throwaway red-run for TAB-133 will be linked from this PR; do not merge it.
 - TAB-126 (moved to LOO-238 in Linear, Verified) merged to `main` @ a6ccf89 (PR #91): Help Scout mailbox 371514 (Granted AI) routes to Linear team LOO plus project Granted AI. The live `SUPPORT_INBOX_ROUTES` env update was operator-reserved; whether it has been applied was not checked here. No GRA team ID remains in `support-automation/`.
 - TAB-141 merged to `main` @ c29d65a (PR #93, squash, 2026-11-24), deployed and verified in prod. Every sermon stage write guarded by "only while the stage has not already stopped" was rejected by PostgREST with 400 (`column sermons.<stage column> does not exist`) and wrote nothing: the guard was sent as an `or=(...)` filter with `select=id`, and on an update PostgREST re-applies `or`/`and` filters to the returned rows, which carry only the selected columns. Found on 2026-11-23 when the first reaper sweep after TAB-122 had all 9 of its stage repairs rejected. Four callers share the call: the reaper's job-less repairs, the dead-job `failed_permanent` write-back (`processingJobs.js`), `completeTranscription.js`, and `applyStageStatusWrites` (update-sermon). Fix: `updateWhileStageNotTerminal` in `utils/sermonStatus.js` sends plain filters only (`not.in` the terminal list, then `is.null` if that matched nothing). Do not put an `or`/`and` filter on a PostgREST update that returns a narrower `select`, and do not "fix" it by selecting the filtered column: the filter would then be tested against the new value. The helper throws on a missing or empty `scope`. Its two requests are not one atomic step for a NULL stage column (a concurrent non-terminal write between them skips the write; a terminal state is still never overwritten); TAB-140 covers that.
@@ -38,8 +38,8 @@ This branch: TAB-133 Firebase usage events. Branched from `main` @ `9088b62` (TA
 
 ## Next
 
-1. Wait for green `ios-simulator` and Ternary on this branch head. Do not merge. Do not follow with a docs-only commit that would displace the green SHA.
-2. `skip: xcodebuild` (no Xcode on this Linux VM); CI is the iOS proof. `skip: Firebase Analytics debug view on a device` — this VM has no Xcode and no device; `AnalyticsServiceTests` and `AnalyticsUsageCallSiteTests` stand in for "each event appears once per action".
+1. Wait for green `ios-simulator` and Ternary on this branch head after the entitlement / call-site-test commit. Do not merge. Do not follow with a docs-only commit that would displace the green SHA.
+2. `skip: xcodebuild` (no Xcode on this Linux VM); CI is the iOS proof. `skip: Firebase Analytics debug view on a device` — this VM has no Xcode and no device; `AnalyticsServiceTests` (including `eachListedEventLogsOncePerCall`, `nonRecordingListedEventUsesLiveEntitlementNotHardcodedFree`) and `AnalyticsUsageCallSiteTests` (recording, notes, search, notification, sermon opened, audio playback started) stand in for "each event appears once per action".
 3. The two extra CI skips (`recoverIncompleteTranscriptionsLeavesOldPendingSermonsManualOnly`, `summaryRetryProcessesQueuedJobsWithoutCrossApplyingResults`) are listed in `docs/OPERATING-MANUAL.md` §3. Do not modify `.github/workflows/ios.yml`. Do not bump `MARKETING_VERSION`. Do not start TAB-136. App Store Connect privacy details remain operator-reserved.
 
 ## Blocked
@@ -83,11 +83,11 @@ This branch: TAB-133 Firebase usage events. Branched from `main` @ `9088b62` (TA
 
 ## Integration note
 
-- Reconciled from `main` @ 9088b62 (TAB-40 / PR #107 merged). Dropped stale `[open PR #107]`. DECISIONS.md appends D-20261129-1954 (Firebase usage events; Baise approved the provider on 2026-11-29). Existing other entries left intact.
+- Reconciled from `main` @ 9088b62 (TAB-40 / PR #107 merged). Dropped stale `[open PR #107]`. DECISIONS.md appends D-20261129-1954 (Firebase as provider) and D-20261129-2010 (that owner approval does not cover the event list, allowlist, or switch). Existing other entries left intact.
 
 ## Last handoff
 
 - Updated: 2026-11-29 (TAB-133 Firebase usage events)
 - By: agent (Cursor Grok 4.6, cloud)
 - Branch/worktree: `cursor/tab-133-firebase-usage-events-cd4c` [open PR #110]
-- Last known-good commit: pending green `ios-simulator` after Codex round-1 (note persist after staging; entitlement snapshot). Throwaway red PR #109. `skip: xcodebuild`. Do not follow with a docs-only commit after the green run.
+- Last known-good commit: pending green `ios-simulator` after live entitlement at app root, sermon/audio call-site tests, and DECISIONS scope correction. Throwaway red PR #109 (stub service + tests, not tests-only). `skip: xcodebuild`. Do not follow with a docs-only commit after the green run.

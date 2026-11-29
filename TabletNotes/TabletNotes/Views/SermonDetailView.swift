@@ -963,14 +963,11 @@ struct SermonDetailView: View {
     }
 
     private func logAudioPlaybackStartedIfNeeded(wasPlaying: Bool, sermon: Sermon) {
-        guard AudioPlaybackUsage.shouldLogStart(wasPlaying: wasPlaying) else { return }
-        let newestId = sermonService.sermons.max(by: { $0.date < $1.date })?.id
-        analyticsService?.logEvent(
-            UsageEvent.audioPlaybackStarted.rawValue,
-            parameters: UsageEventParameters.make(
-                serviceType: sermon.serviceType,
-                isNewestSermon: newestId == sermon.id
-            )
+        UsageEventCallSites.logAudioPlaybackStartedIfNeeded(
+            analytics: analyticsService,
+            wasPlaying: wasPlaying,
+            sermon: sermon,
+            sermons: sermonService.sermons
         )
     }
 

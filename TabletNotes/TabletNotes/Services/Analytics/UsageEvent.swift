@@ -83,3 +83,39 @@ enum AudioPlaybackUsage {
         !wasPlaying
     }
 }
+
+/// Shared action-site logging so tests can drive the same functions the views call.
+enum UsageEventCallSites {
+    static func logSermonOpened(
+        analytics: any AnalyticsServiceProtocol,
+        sermonId: UUID,
+        sermons: [Sermon]
+    ) {
+        let newestId = sermons.max(by: { $0.date < $1.date })?.id
+        let serviceType = sermons.first(where: { $0.id == sermonId })?.serviceType
+        analytics.logEvent(
+            UsageEvent.sermonOpened.rawValue,
+            parameters: UsageEventParameters.make(
+                serviceType: serviceType,
+                isNewestSermon: newestId == sermonId
+            )
+        )
+    }
+
+    static func logAudioPlaybackStartedIfNeeded(
+        analytics: (any AnalyticsServiceProtocol)?,
+        wasPlaying: Bool,
+        sermon: Sermon,
+        sermons: [Sermon]
+    ) {
+        guard AudioPlaybackUsage.shouldLogStart(wasPlaying: wasPlaying) else { return }
+        let newestId = sermons.max(by: { $0.date < $1.date })?.id
+        analytics?.logEvent(
+            UsageEvent.audioPlaybackStarted.rawValue,
+            parameters: UsageEventParameters.make(
+                serviceType: sermon.serviceType,
+                isNewestSermon: newestId == sermon.id
+            )
+        )
+    }
+}
