@@ -225,6 +225,15 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         }
     }
 
+    /// Blocks until every queued notes `UserDefaults` write has finished.
+    /// Account-deletion wipe must see those keys: `addNote` persists
+    /// asynchronously, and `clearRecordingNoteSessions` enumerates
+    /// `dictionaryRepresentation()` — a write that lands after the scan
+    /// would survive `deleteAllLocalUserData`.
+    static func drainPendingPersistence() {
+        persistenceQueue.sync {}
+    }
+
     /// Blocks until the current in-memory notes are written to UserDefaults.
     /// Use before leaving the recording screen or stopping from the mini-player
     /// so a fresh NoteService(sessionId:) sees the latest text.

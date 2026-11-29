@@ -1114,6 +1114,7 @@ class SermonService {
     }
 
     private func clearRecordingNoteSessions() {
+        NoteService.drainPendingPersistence()
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("recordingSessionNotes") {
             defaults.removeObject(forKey: key)
