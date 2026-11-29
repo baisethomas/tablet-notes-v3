@@ -20,4 +20,12 @@ enum LiveCaptionsNotice {
         guard isRecording, failure == .unavailable else { return nil }
         return unavailableBanner
     }
+
+    /// Whether a notice the user dismissed stays dismissed after the service
+    /// publishes `failure`. It stays while a failure is still being reported
+    /// and resets once captions recover or the recording stops (both publish
+    /// nil), so only a new failure after that can show the notice again.
+    static func dismissalSurvives(_ failure: LiveCaptionsStartupFailure?) -> Bool {
+        failure != nil
+    }
 }

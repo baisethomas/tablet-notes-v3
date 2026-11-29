@@ -59,6 +59,29 @@ actor StreamingTranscriber {
         case degraded(reason: String)
     }
 
+    /// What `start` did.
+    enum StartOutcome: Equatable {
+        /// The first connection is up (streaming begins when the server says so).
+        case connected
+        /// The first connection failed for a reason that can pass. The session
+        /// is alive and retrying in the background.
+        case retrying
+        /// A session was already live; nothing was done.
+        case alreadyActive
+        /// `stop()` (or a newer `start`) ran while this start was waiting. The
+        /// outcome belongs to a session that no longer exists.
+        case superseded
+    }
+
+    /// Things a caller needs to hear about after `start` has returned.
+    enum SessionEvent: Equatable {
+        /// The server began a session: captions are flowing.
+        case streaming
+        /// A reconnect was refused because the account is not paid. The
+        /// session has ended and will not retry.
+        case notEntitled
+    }
+
     private let tokenProvider: any LiveSessionTokenProviding
     private let socketFactory: any TranscriberSocketFactory
     private let reconnectBaseDelay: TimeInterval
@@ -68,6 +91,10 @@ actor StreamingTranscriber {
 
     private(set) var connectionState: ConnectionState = .idle
     private var generation = 0
+    /// Bumped by `start` and `stop` only (never by a reconnect), so a `start`
+    /// that was suspended on its first token fetch can tell whether the
+    /// session it was starting still exists.
+    private var sessionEpoch = 0
     private var socket: (any TranscriberSocket)?
     private var receiveTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
@@ -76,6 +103,7 @@ actor StreamingTranscriber {
     private var sampleRate: Double = 16000
 
     private var updatesContinuation: AsyncStream<String>.Continuation?
+    private var eventsContinuation: AsyncStream<SessionEvent>.Continuation?
 
     init(
         tokenProvider: any LiveSessionTokenProviding = NetlifyLiveSessionTokenProvider(),
@@ -111,31 +139,67 @@ actor StreamingTranscriber {
         return stream
     }
 
+    /// Session events for the current session. Subscribe before `start`.
+    func sessionEvents() -> AsyncStream<SessionEvent> {
+        let (stream, continuation) = AsyncStream.makeStream(of: SessionEvent.self)
+        eventsContinuation?.finish()
+        eventsContinuation = continuation
+        return stream
+    }
+
+    /// A refusal that retrying cannot fix. The account is not paid, so asking
+    /// the token endpoint again would only hammer it.
+    static func isTerminal(_ error: Error) -> Bool {
+        (error as? LiveSessionTokenError) == .notEntitled
+    }
+
     // MARK: - Lifecycle
 
-    /// Starts a caption session over `chunks`. Throws only if the FIRST
-    /// connection cannot be established (so the UI can show its "captions
-    /// unavailable" banner); after that the session self-heals via reconnect.
-    func start(chunks: AsyncStream<AudioChunk>, sampleRate: Double) async throws {
-        guard !isActive else { return }
+    /// Starts a caption session over `chunks`.
+    ///
+    /// Throws only when the first connection is refused for good
+    /// (`LiveSessionTokenError.notEntitled`); the session is then idle and
+    /// nothing retries. Any other first-connection failure returns
+    /// `.retrying`: the session stays alive in the same degraded → backoff →
+    /// reconnect loop a dropped connection uses, and captions flow once a
+    /// reconnect succeeds (TAB-145).
+    @discardableResult
+    func start(chunks: AsyncStream<AudioChunk>, sampleRate: Double) async throws -> StartOutcome {
+        guard !isActive else { return .alreadyActive }
 
         fullTranscript = ""
         self.sampleRate = sampleRate
         connectionState = .connecting
+        sessionEpoch += 1
+        let session = sessionEpoch
 
         do {
             try await connect()
         } catch {
-            connectionState = .idle
-            throw error
+            // The await above is a suspension point: stop() may have ended
+            // this session. A dead session must not come back as a retry loop.
+            guard session == sessionEpoch else { return .superseded }
+            if Self.isTerminal(error) {
+                connectionState = .idle
+                throw error
+            }
+            print("[StreamingTranscriber] First connection failed, retrying in background: \(error.localizedDescription)")
+            connectionState = .degraded(reason: error.localizedDescription)
+            // Wire the audio now so captions flow as soon as a retry connects.
+            startSendLoop(chunks: chunks)
+            scheduleReconnect(attempt: 1)
+            return .retrying
         }
 
+        guard session == sessionEpoch else { return .superseded }
         startSendLoop(chunks: chunks)
+        return .connected
     }
 
     func stop() {
         // Invalidate every connection-scoped task in one move.
         generation += 1
+        sessionEpoch += 1
         receiveTask?.cancel()
         receiveTask = nil
         sendTask?.cancel()
@@ -147,6 +211,8 @@ actor StreamingTranscriber {
         connectionState = .idle
         updatesContinuation?.finish()
         updatesContinuation = nil
+        eventsContinuation?.finish()
+        eventsContinuation = nil
     }
 
     // MARK: - Connection
@@ -241,6 +307,14 @@ actor StreamingTranscriber {
             // State flips to .streaming when the new session's Begin arrives.
         } catch {
             guard previousGeneration + 1 == generation || previousGeneration == generation else { return }
+            if Self.isTerminal(error) {
+                // The account stopped being paid mid-session. End here; do
+                // not keep asking.
+                print("[StreamingTranscriber] Reconnect refused (not entitled) — ending caption session")
+                eventsContinuation?.yield(.notEntitled)
+                stop()
+                return
+            }
             print("[StreamingTranscriber] Reconnect attempt \(attempt) failed: \(error.localizedDescription)")
             connectionState = .degraded(reason: error.localizedDescription)
             scheduleReconnect(attempt: attempt + 1)
@@ -292,6 +366,7 @@ actor StreamingTranscriber {
         case "Begin":
             print("[StreamingTranscriber] ✅ Session began")
             connectionState = .streaming
+            eventsContinuation?.yield(.streaming)
 
         case "Turn":
             guard let turnText = json["transcript"] as? String, !turnText.isEmpty else { return }
@@ -386,6 +461,12 @@ struct NetlifyLiveSessionTokenProvider: LiveSessionTokenProviding {
     /// The error for a non-200 answer from the token endpoint. 403 is the
     /// endpoint's "not a paid account" answer (TAB-145); everything else is
     /// a failure.
+    ///
+    /// Assumption: `assemblyai-live-token` uses 403 for that and nothing
+    /// else, which is true of the function today (its only 403 is the
+    /// `isPaid` check). A 403 from anything in front of it would also read
+    /// as the plan limit here. If the endpoint's status codes change, change
+    /// this mapping with them (D-20261129-2335).
     static func tokenRequestError(status: Int, body: String) -> Error {
         if status == 403 { return LiveSessionTokenError.notEntitled }
         return NSError(

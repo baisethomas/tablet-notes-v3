@@ -7,7 +7,8 @@ import Foundation
 enum LiveCaptionsStartupFailure: Equatable {
     /// The server refused the caption token because the account is not paid.
     case premiumRequired
-    /// Anything else: network, server error, auth, decode.
+    /// Anything else: network, server error, auth, decode. Captions keep
+    /// retrying in the background while this is reported.
     case unavailable
 
     init(_ error: Error) {

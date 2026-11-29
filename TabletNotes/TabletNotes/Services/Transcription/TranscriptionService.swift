@@ -27,6 +27,15 @@ class TranscriptionService: NSObject, ObservableObject {
     private let settingsService = SettingsService.shared
     private let authManager = AuthenticationManager.shared
     private var transcriptForwardingTask: Task<Void, Never>?
+    private var sessionEventsTask: Task<Void, Never>?
+    /// Bumped by every stop. A start that was still waiting when the stop
+    /// happened compares against it and drops its outcome, so a late failure
+    /// cannot repopulate a notice the stop already cleared.
+    private var liveSessionEpoch = 0
+    /// The epoch whose session has reached streaming, so a "retrying" outcome
+    /// that is handled after the retry already succeeded cannot bring the
+    /// notice back.
+    private var streamingEpoch: Int?
 
     init(
         liveTranscriber: StreamingTranscriber = StreamingTranscriber(),
@@ -39,6 +48,7 @@ class TranscriptionService: NSObject, ObservableObject {
 
     deinit {
         transcriptForwardingTask?.cancel()
+        sessionEventsTask?.cancel()
     }
 
     /// Gets the effective transcription provider from SettingsService
@@ -92,13 +102,43 @@ class TranscriptionService: NSObject, ObservableObject {
             }
         }
 
+        // Hear about what happens after start() returns: a background retry
+        // reaching streaming clears the notice by itself.
+        let epoch = liveSessionEpoch
+        let events = await liveTranscriber.sessionEvents()
+        sessionEventsTask?.cancel()
+        sessionEventsTask = Task { @MainActor [weak self] in
+            for await event in events {
+                guard let self, self.liveSessionEpoch == epoch else { return }
+                switch event {
+                case .streaming:
+                    self.streamingEpoch = epoch
+                    self.liveCaptionsStartupFailure = nil
+                case .notEntitled:
+                    self.liveCaptionsStartupFailure = .premiumRequired
+                }
+            }
+        }
+
         // Captions consume the capture engine's chunk stream; they never touch
         // audio hardware. If this fails, recording is unaffected.
         let chunks = makeCaptionChunks()
         do {
-            try await liveTranscriber.start(chunks: chunks, sampleRate: AudioCaptureEngine.captionSampleRate)
-            liveCaptionsStartupFailure = nil
+            let outcome = try await liveTranscriber.start(chunks: chunks, sampleRate: AudioCaptureEngine.captionSampleRate)
+            // A stop while we were waiting owns the published value now.
+            guard epoch == liveSessionEpoch else { return }
+            switch outcome {
+            case .connected:
+                liveCaptionsStartupFailure = nil
+            case .retrying:
+                if streamingEpoch != epoch {
+                    liveCaptionsStartupFailure = .unavailable
+                }
+            case .alreadyActive, .superseded:
+                break
+            }
         } catch {
+            guard epoch == liveSessionEpoch else { return }
             print("[TranscriptionService] Failed to start live captions: \(error)")
             liveCaptionsStartupFailure = LiveCaptionsStartupFailure(error)
         }
@@ -108,7 +148,11 @@ class TranscriptionService: NSObject, ObservableObject {
         print("[TranscriptionService] Stopping transcription...")
         transcriptForwardingTask?.cancel()
         transcriptForwardingTask = nil
-        // A startup failure describes the recording that just ended.
+        sessionEventsTask?.cancel()
+        sessionEventsTask = nil
+        // A startup failure describes the recording that just ended, and
+        // anything a still-pending start reports from here on is stale.
+        liveSessionEpoch += 1
         liveCaptionsStartupFailure = nil
         Task {
             await liveTranscriber.stop()

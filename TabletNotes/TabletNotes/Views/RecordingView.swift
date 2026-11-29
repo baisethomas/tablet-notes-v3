@@ -138,9 +138,10 @@ struct RecordingView: View {
             transcript = newTranscript
             scheduleTranscriptAnalysis(newTranscript)
         }
-        .onReceive(transcriptionService.$liveCaptionsStartupFailure) { _ in
-            // A new startup outcome brings a dismissed notice back.
-            withAnimation { liveCaptionsNoticeDismissed = false }
+        .onReceive(transcriptionService.$liveCaptionsStartupFailure) { failure in
+            if !LiveCaptionsNotice.dismissalSurvives(failure) {
+                liveCaptionsNoticeDismissed = false
+            }
         }
         .onReceive(noteService.notesPublisher) { updatedNotes in
             notes = updatedNotes
@@ -326,8 +327,9 @@ struct RecordingView: View {
     }
 
     /// Live captions could not start for a reason other than the plan. Not
-    /// an app error and not actionable, so: neutral colour, one line, no
-    /// Retry (TAB-145).
+    /// an app error and not actionable (they keep retrying in the background
+    /// and the notice clears when they connect), so: neutral colour, one
+    /// line, no Retry (TAB-145).
     @ViewBuilder
     private var svLiveCaptionsNotice: some View {
         if !liveCaptionsNoticeDismissed,
