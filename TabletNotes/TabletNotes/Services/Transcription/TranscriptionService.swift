@@ -12,24 +12,30 @@ class TranscriptionService: NSObject, ObservableObject {
     private let transcriptSubject = CurrentValueSubject<String, Never>("")
     var transcriptPublisher: AnyPublisher<String, Never> { transcriptSubject.eraseToAnyPublisher() }
 
-    /// User-facing notice shown when live captions can't start. Exposed as a
-    /// constant so the view can tell *its* live-caption banner apart from
-    /// other transcript notices and clear only that one.
-    static let liveCaptionsUnavailableMessage = "Live captions couldn't start. Your recording is still being saved and will be transcribed when you finish."
-
-    /// Set when live transcription startup fails (e.g. the backend token
-    /// endpoint denies a free-tier user or is unavailable), cleared on a
-    /// successful start. Recording is unaffected — the audio is still saved and
-    /// transcribed after recording — so the UI surfaces this as a non-blocking
-    /// notice rather than an error.
-    @Published var liveStartupError: String?
+    /// Why live captions did not start, or nil when they started (or were
+    /// stopped). Recording is unaffected either way: the audio is still saved
+    /// and transcribed afterwards, so the UI treats this as information, not
+    /// as an app error (TAB-145).
+    @Published private(set) var liveCaptionsStartupFailure: LiveCaptionsStartupFailure?
 
     // Service instances
     private let assemblyAITranscriptionService = AssemblyAITranscriptionService()
-    private let liveTranscriber = StreamingTranscriber()
+    private let liveTranscriber: StreamingTranscriber
+    /// Where caption audio comes from. Injected so tests never touch the
+    /// shared capture engine.
+    private let makeCaptionChunks: () -> AsyncStream<AudioChunk>
     private let settingsService = SettingsService.shared
     private let authManager = AuthenticationManager.shared
     private var transcriptForwardingTask: Task<Void, Never>?
+
+    init(
+        liveTranscriber: StreamingTranscriber = StreamingTranscriber(),
+        makeCaptionChunks: @escaping () -> AsyncStream<AudioChunk> = { AudioCaptureEngine.shared.makeCaptionStream() }
+    ) {
+        self.liveTranscriber = liveTranscriber
+        self.makeCaptionChunks = makeCaptionChunks
+        super.init()
+    }
 
     deinit {
         transcriptForwardingTask?.cancel()
@@ -52,7 +58,7 @@ class TranscriptionService: NSObject, ObservableObject {
     }
 
     @MainActor
-    private func startLiveCaptions(provider: TranscriptionProvider) async {
+    func startLiveCaptions(provider: TranscriptionProvider) async {
         switch provider {
         case .assemblyAILive:
             break
@@ -88,13 +94,13 @@ class TranscriptionService: NSObject, ObservableObject {
 
         // Captions consume the capture engine's chunk stream; they never touch
         // audio hardware. If this fails, recording is unaffected.
-        let chunks = AudioCaptureEngine.shared.makeCaptionStream()
+        let chunks = makeCaptionChunks()
         do {
             try await liveTranscriber.start(chunks: chunks, sampleRate: AudioCaptureEngine.captionSampleRate)
-            liveStartupError = nil
+            liveCaptionsStartupFailure = nil
         } catch {
             print("[TranscriptionService] Failed to start live captions: \(error)")
-            liveStartupError = Self.liveCaptionsUnavailableMessage
+            liveCaptionsStartupFailure = LiveCaptionsStartupFailure(error)
         }
     }
 
@@ -102,6 +108,8 @@ class TranscriptionService: NSObject, ObservableObject {
         print("[TranscriptionService] Stopping transcription...")
         transcriptForwardingTask?.cancel()
         transcriptForwardingTask = nil
+        // A startup failure describes the recording that just ended.
+        liveCaptionsStartupFailure = nil
         Task {
             await liveTranscriber.stop()
         }

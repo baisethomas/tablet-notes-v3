@@ -12,6 +12,14 @@ protocol LiveSessionTokenProviding: Sendable {
     func fetchSessionToken() async throws -> String
 }
 
+/// A token refusal the caller is expected to tell apart from a failure.
+enum LiveSessionTokenError: Error, Equatable {
+    /// The token endpoint answered 403: the server does not count this
+    /// account as paid, and live captions are paid-only. Nothing is broken.
+    /// The server is the only judge of that; the client never decides it.
+    case notEntitled
+}
+
 /// Minimal WebSocket seam so the transcriber's state machine is unit-testable
 /// without a network.
 protocol TranscriberSocket: AnyObject, Sendable {
@@ -369,14 +377,22 @@ struct NetlifyLiveSessionTokenProvider: LiveSessionTokenProviding {
         }
         guard httpResponse.statusCode == 200 else {
             let body = String(data: data, encoding: .utf8) ?? "no body"
-            throw NSError(
-                domain: "TokenError",
-                code: httpResponse.statusCode,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to get session token: \(body)"]
-            )
+            throw Self.tokenRequestError(status: httpResponse.statusCode, body: body)
         }
 
         return try Self.decodeSessionToken(from: data)
+    }
+
+    /// The error for a non-200 answer from the token endpoint. 403 is the
+    /// endpoint's "not a paid account" answer (TAB-145); everything else is
+    /// a failure.
+    static func tokenRequestError(status: Int, body: String) -> Error {
+        if status == 403 { return LiveSessionTokenError.notEntitled }
+        return NSError(
+            domain: "TokenError",
+            code: status,
+            userInfo: [NSLocalizedDescriptionKey: "Failed to get session token: \(body)"]
+        )
     }
 
     /// Accepts both the standardized envelope ({ data: { sessionToken } })

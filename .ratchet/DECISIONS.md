@@ -280,3 +280,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** API auto-deploys on merge; 1.0.1 clients stay safe the moment it does. 1.0.2 clients receive timings only after this client ships. Rows whose JSONB is still null stay untimed until a 1.0.2 recorder pushes. This is not TAB-74 / the persistence rewrite.
 - **Revisit when:** 1.0.1 is out of the wild and the wire can carry a native array, or TAB-74 replaces the sync contract.
 - **Approved by:** owner, via the TAB-40 brief (PR #105). The brief required stringify onto the existing `segments` key.
+
+### D-20261129-2335-live-captions-startup-failure-typed — Live-caption startup failure is a typed value; a 403 from the token endpoint is the plan limit
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** `TranscriptionService` publishes `liveCaptionsStartupFailure: LiveCaptionsStartupFailure?` (`premiumRequired`, `unavailable`) instead of a user-facing string. The token provider turns a 403 from `assemblyai-live-token` into `LiveSessionTokenError.notEntitled`; only that maps to `premiumRequired`. On screen: `premiumRequired` shows no banner and changes the empty-transcript placeholder to "Live captions are part of Premium. Your recording will be transcribed when you finish."; `unavailable` shows a neutral one-line notice, "Live captions unavailable — still recording."; neither has Retry. The copy lives in `Views/LiveCaptionsNotice.swift`.
+- **Why:** The single red error with Retry read as a broken app to an account that simply was not paid (TAB-145). The server already decides who is paid, so the client only needs to tell that answer apart from a failure.
+- **Rejected / alternatives:** Checking the tier on the client before asking for a token: a second source of truth for entitlement, and entitlement logic is hard-stop territory. A paywall link in the placeholder: the owner chose plain text. Keeping a Retry for real failures: an established session reconnects by itself, and a notice with a button reads as an error again.
+- **Consequences:** If the endpoint ever uses 403 for something other than "not paid", the client will show the Premium text for it. A startup failure that is not a 403 does not retry by itself; captions stay off for that recording unless the screen is reopened. The server contract is unchanged.
+- **Revisit when:** the token endpoint changes its status codes, or the owner wants an upgrade link in the placeholder.
+- **Approved by:** owner (design approved in TAB-145); recorded by agent
