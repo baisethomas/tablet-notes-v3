@@ -52,6 +52,8 @@ class SermonService {
     private var syncService: (any SyncServiceProtocol)?
     /// Injected by the app root (TAB-119). Nil in tests and previews.
     private var scriptureReminderScheduler: (any ScriptureReminderScheduling)?
+    /// Injected by the app root (TAB-133). Nil in tests that do not assert usage events.
+    private var analytics: (any AnalyticsServiceProtocol)?
     private var subscriptionService: (any SubscriptionServiceProtocol)?
     private var hasAttemptedInterruptedRecordingRecovery = false
     private var recoveredInterruptedSermonIDs: [UUID] = []
@@ -103,6 +105,10 @@ class SermonService {
 
     func setScriptureReminderScheduler(_ scheduler: any ScriptureReminderScheduling) {
         self.scriptureReminderScheduler = scheduler
+    }
+
+    func setAnalytics(_ analytics: any AnalyticsServiceProtocol) {
+        self.analytics = analytics
     }
     
     @MainActor

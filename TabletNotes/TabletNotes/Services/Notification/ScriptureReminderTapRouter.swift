@@ -13,6 +13,9 @@ import UserNotifications
 final class ScriptureReminderTapRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = ScriptureReminderTapRouter()
 
+    /// Injected by the app root (TAB-133). Nil until configured.
+    var analytics: (any AnalyticsServiceProtocol)?
+
     /// The sermon the user asked to open. Stays set until the UI consumes it,
     /// so a tap that lands before the main view appears is not lost.
     private(set) var pendingSermonId: UUID?
@@ -20,6 +23,11 @@ final class ScriptureReminderTapRouter: NSObject, UNUserNotificationCenterDelega
     func consumePendingSermonId() -> UUID? {
         defer { pendingSermonId = nil }
         return pendingSermonId
+    }
+
+    /// One notification tap is one action (TAB-133). Stub: does not log.
+    func handleOpenedNotification(sermonId: UUID) {
+        pendingSermonId = sermonId
     }
 
     /// The sermon a notification names, or nil when it is not a scripture reminder.
