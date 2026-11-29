@@ -217,4 +217,24 @@ struct AnalyticsServiceTests {
         source.update("")
         #expect(source.current() == "free")
     }
+
+    @Test func productionDefaultsReadThreadSafeEnabledSnapshot() {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageAnalyticsEnabledSource.shared.current()
+        defer { UsageAnalyticsEnabledSource.shared.update(previous) }
+
+        UsageAnalyticsEnabledSource.shared.update(false)
+        let service = AnalyticsService(
+            backend: backend,
+            now: { Self.sunday },
+            calendar: Self.gregorianUTC
+        )
+        service.logEvent(UsageEvent.recordingStarted.rawValue, parameters: nil)
+        service.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+        #expect(backend.events.isEmpty)
+
+        UsageAnalyticsEnabledSource.shared.update(true)
+        service.logEvent(UsageEvent.recordingStarted.rawValue, parameters: nil)
+        #expect(backend.eventNames() == ["recording_started"])
+    }
 }

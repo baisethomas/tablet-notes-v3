@@ -109,8 +109,9 @@ struct TabletNotesApp: App {
         )
         sermonService.setScriptureReminderScheduler(scriptureReminderScheduler)
 
+        UsageAnalyticsEnabledSource.shared.update(SettingsService.shared.analyticsEnabled)
         let analytics = AnalyticsService(
-            isEnabled: { SettingsService.shared.analyticsEnabled },
+            isEnabled: { UsageAnalyticsEnabledSource.shared.current() },
             entitlementTier: { UsageEntitlementSource.shared.current() }
         )
         analyticsService = analytics
@@ -136,6 +137,7 @@ struct TabletNotesApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {
                     case .active:
+                        UsageAnalyticsEnabledSource.shared.update(SettingsService.shared.analyticsEnabled)
                         let tier = AuthenticationManager.shared.currentUser?.subscriptionTier
                         UsageEntitlementSource.shared.update(tier)
                         analyticsService.applicationDidBecomeActive(entitlementTier: tier)

@@ -56,6 +56,27 @@ final class UsageEntitlementSource: @unchecked Sendable {
     }
 }
 
+/// Thread-safe snapshot of Settings "Usage Analytics" so `RecordingService`
+/// (not MainActor) can read the opt-out without racing `@Published`.
+final class UsageAnalyticsEnabledSource: @unchecked Sendable {
+    static let shared = UsageAnalyticsEnabledSource()
+
+    private let lock = NSLock()
+    private var enabled: Bool = true
+
+    func current() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return enabled
+    }
+
+    func update(_ value: Bool) {
+        lock.lock()
+        enabled = value
+        lock.unlock()
+    }
+}
+
 /// Firebase Analytics implementation of `AnalyticsServiceProtocol` (TAB-133).
 ///
 /// Built once at the app root and injected. Unknown event names and
@@ -73,7 +94,7 @@ final class AnalyticsService: AnalyticsServiceProtocol {
 
     init(
         backend: any AnalyticsBackend = FirebaseAnalyticsBackend(),
-        isEnabled: @escaping () -> Bool = { SettingsService.shared.analyticsEnabled },
+        isEnabled: @escaping () -> Bool = { UsageAnalyticsEnabledSource.shared.current() },
         entitlementTier: @escaping () -> String = { UsageEntitlementSource.shared.current() },
         now: @escaping () -> Date = { Date() },
         calendar: Calendar = Calendar(identifier: .gregorian)

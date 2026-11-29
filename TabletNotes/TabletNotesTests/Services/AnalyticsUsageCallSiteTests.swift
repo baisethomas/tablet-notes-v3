@@ -220,6 +220,33 @@ struct AnalyticsUsageCallSiteTests {
         #expect(analytics.eventNames() == ["notification_opened", "notification_opened"])
     }
 
+    @Test func notificationDelegateDefaultActionMapsToOpenedEvent() {
+        let analytics = MockAnalyticsService()
+        let router = ScriptureReminderTapRouter()
+        router.analytics = analytics
+        let sermonId = UUID()
+        let content = UNMutableNotificationContent()
+        content.userInfo = [ScriptureReminderScheduler.sermonIdUserInfoKey: sermonId.uuidString]
+
+        let mapped = ScriptureReminderTapRouter.sermonIdForDefaultOpen(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            content: content
+        )
+        #expect(mapped == sermonId)
+        if let mapped {
+            router.handleOpenedNotification(sermonId: mapped)
+        }
+        #expect(analytics.eventNames() == ["notification_opened"])
+        #expect(router.pendingSermonId == sermonId)
+
+        #expect(
+            ScriptureReminderTapRouter.sermonIdForDefaultOpen(
+                actionIdentifier: UNNotificationDismissActionIdentifier,
+                content: content
+            ) == nil
+        )
+    }
+
     @Test func callSitePayloadsNeverIncludeContentOrIdentityKeys() async throws {
         let analytics = MockAnalyticsService()
         let service = makeRecordingService()

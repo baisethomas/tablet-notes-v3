@@ -290,6 +290,7 @@ struct MainAppView: View {
                     noteSession.sessionId
                 }
                 recordingService.analytics = analyticsService
+                UsageAnalyticsEnabledSource.shared.update(settingsService.analyticsEnabled)
                 UsageEntitlementSource.shared.update(authManager.currentUser?.subscriptionTier)
                 NoteService.liveRecordingSessionProvider = { [recordingService] in
                     recordingService.liveNoteSessionId
@@ -309,6 +310,9 @@ struct MainAppView: View {
                 Task { @MainActor in
                     await processingCoordinator.handleAppLaunch()
                 }
+            }
+            .onChange(of: settingsService.analyticsEnabled) { _, enabled in
+                UsageAnalyticsEnabledSource.shared.update(enabled)
             }
             .onChange(of: reminderTapRouter.pendingSermonId) { _, _ in
                 openSermonFromReminderTapIfPending()

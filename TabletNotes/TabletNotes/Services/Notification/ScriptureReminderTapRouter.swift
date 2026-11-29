@@ -39,6 +39,16 @@ final class ScriptureReminderTapRouter: NSObject, UNUserNotificationCenterDelega
         return UUID(uuidString: raw)
     }
 
+    /// Same guards `didReceive` uses. `UNNotificationResponse` has no public
+    /// initializer, so tests drive this mapping plus `handleOpenedNotification`.
+    nonisolated static func sermonIdForDefaultOpen(
+        actionIdentifier: String,
+        content: UNNotificationContent
+    ) -> UUID? {
+        guard actionIdentifier == UNNotificationDefaultActionIdentifier else { return nil }
+        return sermonId(in: content)
+    }
+
     // MARK: UNUserNotificationCenterDelegate
 
     /// Reminders show as a banner even while the app is in the foreground.
@@ -54,8 +64,10 @@ final class ScriptureReminderTapRouter: NSObject, UNUserNotificationCenterDelega
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let sermonId = Self.sermonId(in: response.notification.request.content) else {
+        guard let sermonId = Self.sermonIdForDefaultOpen(
+            actionIdentifier: response.actionIdentifier,
+            content: response.notification.request.content
+        ) else {
             return
         }
         await MainActor.run {
