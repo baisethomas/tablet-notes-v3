@@ -308,10 +308,9 @@ struct RecordingView: View {
                     .foregroundStyle(Color.SV.error.opacity(0.8))
                     .lineLimit(1)
                 Spacer()
-                if let url = audioFileURL {
+                if bannerRetryAction(for: error) != nil {
                     Button("Retry") {
-                        let title = Sermon.fallbackTitle()
-                        processTranscription(title: title, date: Date(), url: url)
+                        retryFromBanner(message: error)
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.SV.primary)
@@ -739,6 +738,31 @@ struct RecordingView: View {
         let title = Sermon.fallbackTitle()
         if let url = audioURL {
             processTranscription(title: title, date: Date(), url: url)
+        }
+    }
+
+    private func bannerRetryAction(for message: String) -> RecordingBannerRetry? {
+        RecordingBannerRetry.action(
+            for: message,
+            isRecording: recordingService.isRecording,
+            audioFileURL: audioFileURL
+        )
+    }
+
+    /// The banner's Retry. Decided again at tap time, from the service's own
+    /// recording state, so a banner drawn before the state changed can never
+    /// run the completed-recording save on a live recording (TAB-144).
+    private func retryFromBanner(message: String) {
+        switch bannerRetryAction(for: message) {
+        case .restartLiveCaptions:
+            // A no-op when a caption session is already active. A failed
+            // start republishes liveStartupError, which brings the notice back.
+            withAnimation { transcriptProcessingError = nil }
+            try? transcriptionService.startTranscription()
+        case .saveCompletedRecording(let url):
+            processTranscription(title: Sermon.fallbackTitle(), date: Date(), url: url)
+        case nil:
+            break
         }
     }
 
