@@ -290,6 +290,7 @@ struct MainAppView: View {
                     noteSession.sessionId
                 }
                 recordingService.analytics = analyticsService
+                UsageEntitlementSource.shared.update(authManager.currentUser?.subscriptionTier)
                 NoteService.liveRecordingSessionProvider = { [recordingService] in
                     recordingService.liveNoteSessionId
                 }
@@ -316,6 +317,7 @@ struct MainAppView: View {
                 logSermonOpenedIfNeeded(newId)
             }
             .onChange(of: authManager.currentUser?.id) { _, newUserId in
+                UsageEntitlementSource.shared.update(authManager.currentUser?.subscriptionTier)
                 if newUserId != nil {
                     checkTrialStatus()
                 }

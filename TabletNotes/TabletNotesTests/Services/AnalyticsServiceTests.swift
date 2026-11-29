@@ -178,4 +178,25 @@ struct AnalyticsServiceTests {
         #expect(AudioPlaybackUsage.shouldLogStart(wasPlaying: false))
         #expect(!AudioPlaybackUsage.shouldLogStart(wasPlaying: true))
     }
+
+    @Test func missingEntitlementUsesInjectedProvider() {
+        let backend = MockAnalyticsBackend()
+        var tier = "premium"
+        let service = makeService(backend: backend, tier: { tier })
+        service.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+        #expect(backend.events[0].parameters["entitlement_tier"] == "premium")
+        tier = "free"
+        service.logEvent(UsageEvent.sermonOpened.rawValue, parameters: nil)
+        #expect(backend.events[1].parameters["entitlement_tier"] == "free")
+    }
+
+    @Test func entitlementSourceStoresNonEmptyTierAndFallsBackToFree() {
+        let source = UsageEntitlementSource()
+        source.update("premium")
+        #expect(source.current() == "premium")
+        source.update(nil)
+        #expect(source.current() == "free")
+        source.update("")
+        #expect(source.current() == "free")
+    }
 }

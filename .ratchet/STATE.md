@@ -90,4 +90,4 @@ This branch: TAB-133 Firebase usage events. Branched from `main` @ `9088b62` (TA
 - Updated: 2026-11-29 (TAB-133 Firebase usage events)
 - By: agent (Cursor Grok 4.6, cloud)
 - Branch/worktree: `cursor/tab-133-firebase-usage-events-cd4c` [open PR #110]
-- Last known-good commit: pending green `ios-simulator` on the pushed head. Throwaway red PR #109. `skip: xcodebuild`. Do not follow with a docs-only commit after the green run.
+- Last known-good commit: pending green `ios-simulator` after Codex round-1 (note persist after staging; entitlement snapshot). Throwaway red PR #109. `skip: xcodebuild`. Do not follow with a docs-only commit after the green run.

@@ -88,6 +88,9 @@ struct AnalyticsUsageCallSiteTests {
         notes.upsertPrimaryNote(text: "first sentence, continued", timestamp: 20)
         #expect(analytics.eventNames() == ["note_written"])
 
+        notes.flushPersistedNotes()
+        #expect(analytics.eventNames() == ["note_written"])
+
         if let id = notes.currentNotes.first?.id {
             notes.updateNote(id: id, newText: "edited afterwards")
         }
@@ -95,6 +98,25 @@ struct AnalyticsUsageCallSiteTests {
 
         notes.addNote(text: "a second note", timestamp: 40)
         #expect(analytics.eventNames() == ["note_written", "note_written", "note_written"])
+    }
+
+    @Test func noteWrittenLogsOnFlushWhenKeystrokesAlreadyStaged() {
+        let analytics = MockAnalyticsService()
+        let notes = NoteService(sessionId: "analytics-flush-\(UUID().uuidString)")
+        notes.analytics = analytics
+        defer { notes.clearSession() }
+
+        notes.stagePrimaryNoteText("typed during recording", timestamp: 8)
+        #expect(analytics.events.isEmpty)
+
+        notes.upsertPrimaryNote(text: "typed during recording", timestamp: 8)
+        #expect(analytics.events.isEmpty)
+
+        notes.flushPersistedNotes()
+        #expect(analytics.eventNames() == ["note_written"])
+
+        notes.flushPersistedNotes()
+        #expect(analytics.eventNames() == ["note_written"])
     }
 
     @Test func searchUsedLogsOnceWhenQueryBecomesNonEmpty() throws {

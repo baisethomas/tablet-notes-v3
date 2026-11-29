@@ -44,6 +44,10 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     static var analytics: (any AnalyticsServiceProtocol)?
     /// Per-instance override so tests do not contend on the static.
     var analytics: (any AnalyticsServiceProtocol)?
+    /// First persist of this session's primary note (TAB-133). Staging on
+    /// keystroke creates the in-memory note before `upsertPrimaryNote` /
+    /// `flushPersistedNotes`, so "is the array empty?" is the wrong signal.
+    private var hasLoggedPrimaryNotePersist = false
 
     private var isLiveRecordingSession: Bool {
         Self.liveRecordingSessionProvider() == sessionId
@@ -146,12 +150,9 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// the post-stop flush) must not move that marker. A genuine timestamp 0
     /// means the user typed at second zero.
     func upsertPrimaryNote(text: String, timestamp: TimeInterval) {
-        let isNewNote = notes.isEmpty
         guard stagePrimaryNoteText(text, timestamp: timestamp) else { return }
         saveNotesToPersistence()
-        if isNewNote {
-            logNoteWritten()
-        }
+        logPrimaryNotePersistIfNeeded()
         if let note = notes.first {
             print("[NoteService] Saved primary note id=\(note.id), characters=\(note.text.count), timestamp=\(note.timestamp), total=\(notes.count)")
         }
@@ -229,6 +230,9 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// so a fresh NoteService(sessionId:) sees the latest text.
     func flushPersistedNotes() {
         saveNotesToPersistence(synchronously: true)
+        if hasMutatedNotes, !isRetired, !notes.isEmpty {
+            logPrimaryNotePersistIfNeeded()
+        }
     }
 
     func addNote(text: String, timestamp: TimeInterval) {
@@ -295,6 +299,12 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         Self.evictShared(sessionId: sessionId)
         print("[NoteService] Session cleared. Notes count now: \(notes.count)")
         return true
+    }
+
+    private func logPrimaryNotePersistIfNeeded() {
+        guard !hasLoggedPrimaryNotePersist else { return }
+        hasLoggedPrimaryNotePersist = true
+        logNoteWritten()
     }
 
     private func logNoteWritten() {

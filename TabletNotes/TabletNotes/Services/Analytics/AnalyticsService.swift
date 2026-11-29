@@ -28,6 +28,34 @@ struct NullAnalyticsBackend: AnalyticsBackend {
     func setUserProperty(_ value: String?, forName name: String) {}
 }
 
+/// Thread-safe snapshot of the signed-in user's subscription tier so events
+/// that do not pass `entitlement_tier` still get the real value, including
+/// from `RecordingService` off the main actor.
+final class UsageEntitlementSource: @unchecked Sendable {
+    static let shared = UsageEntitlementSource()
+
+    private let lock = NSLock()
+    private var tier: String = "free"
+
+    func current() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return tier
+    }
+
+    func update(_ newTier: String?) {
+        let value: String
+        if let newTier, !newTier.isEmpty {
+            value = newTier
+        } else {
+            value = "free"
+        }
+        lock.lock()
+        tier = value
+        lock.unlock()
+    }
+}
+
 /// Firebase Analytics implementation of `AnalyticsServiceProtocol` (TAB-133).
 ///
 /// Built once at the app root and injected. Unknown event names and
@@ -46,7 +74,7 @@ final class AnalyticsService: AnalyticsServiceProtocol {
     init(
         backend: any AnalyticsBackend = FirebaseAnalyticsBackend(),
         isEnabled: @escaping () -> Bool = { SettingsService.shared.analyticsEnabled },
-        entitlementTier: @escaping () -> String = { "free" },
+        entitlementTier: @escaping () -> String = { UsageEntitlementSource.shared.current() },
         now: @escaping () -> Date = { Date() },
         calendar: Calendar = Calendar(identifier: .gregorian)
     ) {

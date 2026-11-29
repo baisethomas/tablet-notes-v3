@@ -116,6 +116,7 @@ struct TabletNotesApp: App {
         sermonService.setAnalytics(analytics)
         NoteService.analytics = analytics
         ScriptureReminderTapRouter.shared.analytics = analytics
+        UsageEntitlementSource.shared.update(AuthenticationManager.shared.currentUser?.subscriptionTier)
     }
 
     var body: some Scene {
@@ -133,9 +134,9 @@ struct TabletNotesApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {
                     case .active:
-                        analyticsService.applicationDidBecomeActive(
-                            entitlementTier: AuthenticationManager.shared.currentUser?.subscriptionTier
-                        )
+                        let tier = AuthenticationManager.shared.currentUser?.subscriptionTier
+                        UsageEntitlementSource.shared.update(tier)
+                        analyticsService.applicationDidBecomeActive(entitlementTier: tier)
                     case .background:
                         analyticsService.applicationDidEnterBackground()
                     default:
