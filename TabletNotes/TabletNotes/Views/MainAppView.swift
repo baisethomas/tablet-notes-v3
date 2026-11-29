@@ -290,8 +290,11 @@ struct MainAppView: View {
                     noteSession.sessionId
                 }
                 recordingService.analytics = analyticsService
-                UsageAnalyticsEnabledSource.shared.update(settingsService.analyticsEnabled)
-                UsageEntitlementSource.shared.update(authManager.currentUser?.subscriptionTier)
+                UsageAnalyticsConsent.apply(
+                    settingsService.analyticsEnabled,
+                    backend: FirebaseAnalyticsBackend()
+                )
+                UsageEntitlementSync.apply(authManager.currentUser?.subscriptionTier)
                 NoteService.liveRecordingSessionProvider = { [recordingService] in
                     recordingService.liveNoteSessionId
                 }
@@ -312,7 +315,7 @@ struct MainAppView: View {
                 }
             }
             .onChange(of: settingsService.analyticsEnabled) { _, enabled in
-                UsageAnalyticsEnabledSource.shared.update(enabled)
+                UsageAnalyticsConsent.apply(enabled, backend: FirebaseAnalyticsBackend())
             }
             .onChange(of: reminderTapRouter.pendingSermonId) { _, _ in
                 openSermonFromReminderTapIfPending()
@@ -320,8 +323,11 @@ struct MainAppView: View {
             .onChange(of: openedSermonId) { _, newId in
                 logSermonOpenedIfNeeded(newId)
             }
+            .onChange(of: authManager.currentUser?.subscriptionTier) { _, newTier in
+                UsageEntitlementSync.apply(newTier)
+            }
             .onChange(of: authManager.currentUser?.id) { _, newUserId in
-                UsageEntitlementSource.shared.update(authManager.currentUser?.subscriptionTier)
+                UsageEntitlementSync.apply(authManager.currentUser?.subscriptionTier)
                 if newUserId != nil {
                     checkTrialStatus()
                 }

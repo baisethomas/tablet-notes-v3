@@ -24,7 +24,9 @@ struct FirebaseAnalyticsBackend: AnalyticsBackend {
     }
 
     func setAnalyticsCollectionEnabled(_ enabled: Bool) {
-        // Red-run stub: collection is not tied to the Settings switch yet.
+        #if canImport(FirebaseAnalytics)
+        Analytics.setAnalyticsCollectionEnabled(enabled)
+        #endif
     }
 }
 
@@ -39,25 +41,26 @@ struct NullAnalyticsBackend: AnalyticsBackend {
 enum UsageAnalyticsConsent {
     static func apply(_ enabled: Bool, backend: any AnalyticsBackend) {
         UsageAnalyticsEnabledSource.shared.update(enabled)
-        // Red-run stub: does not call `backend.setAnalyticsCollectionEnabled`.
+        backend.setAnalyticsCollectionEnabled(enabled)
     }
 
     /// Persisted opt-out must run before `FirebaseApp.configure()` so automatic
-    /// events are not emitted on launch. Red-run stub configures first.
+    /// events (`first_open`, `session_start`, `user_engagement`) are not emitted
+    /// on launch for a user who already opted out.
     static func applyThenConfigure(
         enabled: Bool,
         backend: any AnalyticsBackend,
         configureFirebase: () -> Void
     ) {
-        configureFirebase()
         apply(enabled, backend: backend)
+        configureFirebase()
     }
 }
 
 /// Production path write sites call after a tier change that keeps the same user id.
 enum UsageEntitlementSync {
     static func apply(_ tier: String?) {
-        // Red-run stub: does not refresh `UsageEntitlementSource`.
+        UsageEntitlementSource.shared.update(tier)
     }
 }
 

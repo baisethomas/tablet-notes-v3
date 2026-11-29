@@ -31,10 +31,16 @@ struct TabletNotesApp: App {
     let scriptureReminderScheduler: ScriptureReminderScheduler
     /// Usage events (TAB-133): built here, injected; never constructed in a view init.
     let analyticsService: AnalyticsService
+    let analyticsBackend: FirebaseAnalyticsBackend
     @StateObject private var deepLinkHandler = DeepLinkHandler()
     
     init() {
-        FirebaseApp.configure()
+        analyticsBackend = FirebaseAnalyticsBackend()
+        UsageAnalyticsConsent.applyThenConfigure(
+            enabled: SettingsService.shared.analyticsEnabled,
+            backend: analyticsBackend,
+            configureFirebase: { FirebaseApp.configure() }
+        )
 
         // Build the store from the current model set. SwiftData lightweight
         // migration handles compatible changes automatically; the destructive
@@ -109,8 +115,8 @@ struct TabletNotesApp: App {
         )
         sermonService.setScriptureReminderScheduler(scriptureReminderScheduler)
 
-        UsageAnalyticsEnabledSource.shared.update(SettingsService.shared.analyticsEnabled)
         let analytics = AnalyticsService(
+            backend: analyticsBackend,
             isEnabled: { UsageAnalyticsEnabledSource.shared.current() },
             entitlementTier: { UsageEntitlementSource.shared.current() }
         )
@@ -119,7 +125,7 @@ struct TabletNotesApp: App {
         NoteService.analytics = analytics
         RecordingService.analytics = analytics
         ScriptureReminderTapRouter.shared.analytics = analytics
-        UsageEntitlementSource.shared.update(AuthenticationManager.shared.currentUser?.subscriptionTier)
+        UsageEntitlementSync.apply(AuthenticationManager.shared.currentUser?.subscriptionTier)
     }
 
     var body: some Scene {
@@ -137,9 +143,12 @@ struct TabletNotesApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     switch phase {
                     case .active:
-                        UsageAnalyticsEnabledSource.shared.update(SettingsService.shared.analyticsEnabled)
+                        UsageAnalyticsConsent.apply(
+                            SettingsService.shared.analyticsEnabled,
+                            backend: analyticsBackend
+                        )
                         let tier = AuthenticationManager.shared.currentUser?.subscriptionTier
-                        UsageEntitlementSource.shared.update(tier)
+                        UsageEntitlementSync.apply(tier)
                         analyticsService.applicationDidBecomeActive(entitlementTier: tier)
                     case .background:
                         analyticsService.applicationDidEnterBackground()

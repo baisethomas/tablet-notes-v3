@@ -305,3 +305,16 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Future agents must not expand "Baise approved Firebase" into an approval of product scope beyond the provider choice.
 - **Revisit when:** the owner records a further analytics decision.
 - **Approved by:** agent (correction of recorded-approval scope; no new product decision)
+
+### D-20261129-2053-note-session-wipe-drains-persistence — account-deletion wipe waits for in-flight note persists
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** `SermonService.clearRecordingNoteSessions` calls `NoteService.drainPendingPersistence()` before enumerating `UserDefaults` keys. `addNote` persists asynchronously on a shared serial queue; a wipe that scans keys without draining can miss a write that lands after the scan, so the note survives `deleteAllLocalUserData`.
+- **Why:** ios-simulator on `d84389c` (run 46305352767) failed `SermonServiceSaveTests.deleteAllLocalUserDataRemovesSermonRowsAudioOrphansAndNoteSessions` for that race. `clearSession` already drains the same queue before removing its key.
+- **Rejected / alternatives:** Skipping the test — unflagged skip, forbidden. Flushing only in the test — would not fix the production wipe. Claiming Baise approved the drain — he did not.
+- **Consequences:** Account deletion waits for at most the pending note encodes on the serial queue. Same FIFO as `clearSession`.
+- **Revisit when:** note persistence leaves UserDefaults.
+- **Approved by:** agent
+
