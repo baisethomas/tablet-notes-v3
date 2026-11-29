@@ -49,6 +49,9 @@ class RecordingService {
     private(set) var lastRecordingSessionId: String?
     private var activeServiceType: String?
 
+    /// Injected by the app root (TAB-133). Nil in tests that do not assert usage events.
+    var analytics: (any AnalyticsServiceProtocol)?
+
     /// MainAppView supplies its stable session owner for legacy captures that
     /// have no prepared manifest. Resolve it before publishing a stop event.
     @MainActor var fallbackNoteSessionProvider: () -> String? = { nil }

@@ -40,6 +40,11 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// the note, and the stop then saves nothing (9/6, 9/13).
     static var liveRecordingSessionProvider: () -> String? = { nil }
 
+    /// Injected by the app root (TAB-133). Shared default for `shared(for:)` instances.
+    static var analytics: (any AnalyticsServiceProtocol)?
+    /// Per-instance override so tests do not contend on the static.
+    var analytics: (any AnalyticsServiceProtocol)?
+
     private var isLiveRecordingSession: Bool {
         Self.liveRecordingSessionProvider() == sessionId
     }
