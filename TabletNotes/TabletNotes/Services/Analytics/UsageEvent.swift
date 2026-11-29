@@ -83,3 +83,19 @@ enum AudioPlaybackUsage {
         !wasPlaying
     }
 }
+
+/// Red-run stub: same signatures as the product branch, no logging.
+enum UsageEventCallSites {
+    static func logSermonOpened(
+        analytics: any AnalyticsServiceProtocol,
+        sermonId: UUID,
+        sermons: [Sermon]
+    ) {}
+
+    static func logAudioPlaybackStartedIfNeeded(
+        analytics: (any AnalyticsServiceProtocol)?,
+        wasPlaying: Bool,
+        sermon: Sermon,
+        sermons: [Sermon]
+    ) {}
+}
