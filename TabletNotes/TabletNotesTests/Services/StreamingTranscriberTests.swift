@@ -12,7 +12,7 @@ struct StreamingTranscriberTests {
 
     final class MockTokenProvider: LiveSessionTokenProviding, @unchecked Sendable {
         private let lock = NSLock()
-        private var _shouldFail = false
+        private var _failure: Error?
         private var _fetchCount = 0
 
         var fetchCount: Int {
@@ -20,19 +20,18 @@ struct StreamingTranscriberTests {
             return _fetchCount
         }
 
-        func setShouldFail(_ fail: Bool) {
+        /// Every fetch throws `error` until it is set back to nil.
+        func setFailure(_ error: Error?) {
             lock.lock(); defer { lock.unlock() }
-            _shouldFail = fail
+            _failure = error
         }
 
         func fetchSessionToken() async throws -> String {
             lock.lock()
             _fetchCount += 1
-            let fail = _shouldFail
+            let failure = _failure
             lock.unlock()
-            if fail {
-                throw NSError(domain: "TokenError", code: 403)
-            }
+            if let failure { throw failure }
             return "test-token"
         }
     }
@@ -195,18 +194,143 @@ struct StreamingTranscriberTests {
 
     // MARK: - Tests
 
-    @Test func firstConnectTokenFailureThrowsAndStaysIdle() async throws {
+    /// What the token endpoint's 403 becomes: the account is not paid.
+    private var notEntitled: Error {
+        NetlifyLiveSessionTokenProvider.tokenRequestError(status: 403, body: "")
+    }
+
+    /// TAB-145: the plan limit is final. One request, no retry loop, idle.
+    @Test func firstConnectNotEntitledThrowsStaysIdleAndNeverRetries() async throws {
         let tokenProvider = MockTokenProvider()
-        tokenProvider.setShouldFail(true)
+        tokenProvider.setFailure(notEntitled)
         let (transcriber, factory, _) = makeTranscriber(tokenProvider: tokenProvider)
         let (chunks, continuation) = makeChunkStream()
         defer { continuation.finish() }
 
-        await #expect(throws: (any Error).self) {
+        await #expect(throws: LiveSessionTokenError.notEntitled) {
             try await transcriber.start(chunks: chunks, sampleRate: 16000)
         }
         #expect(await transcriber.isActive == false)
+
+        // Several reconnect intervals later (base delay is 10ms here) the
+        // token endpoint has still been asked exactly once.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(tokenProvider.fetchCount == 1)
         #expect(factory.sockets.isEmpty)
+        #expect(await transcriber.isActive == false)
+    }
+
+    /// TAB-145: a failure that can pass (network, 5xx) must not switch
+    /// captions off for the whole recording. The session stays alive, retries
+    /// in the background, and audio flows once it connects.
+    @Test func firstConnectTransientFailureRetriesUntilStreaming() async throws {
+        let tokenProvider = MockTokenProvider()
+        tokenProvider.setFailure(URLError(.notConnectedToInternet))
+        let (transcriber, factory, _) = makeTranscriber(tokenProvider: tokenProvider)
+        let (chunks, continuation) = makeChunkStream()
+        defer { continuation.finish() }
+
+        let outcome = try await transcriber.start(chunks: chunks, sampleRate: 16000)
+        #expect(outcome == .retrying)
+        #expect(await transcriber.isActive)
+        #expect(factory.sockets.isEmpty)
+
+        // It keeps trying while the failure lasts...
+        #expect(await eventually { tokenProvider.fetchCount >= 3 })
+        #expect(factory.sockets.isEmpty)
+
+        // ...and connects once it clears.
+        tokenProvider.setFailure(nil)
+        #expect(await eventually { factory.sockets.count == 1 })
+        let socket = factory.sockets[0]
+        socket.deliver(beginMessage())
+        #expect(await eventually { await transcriber.connectionState == .streaming })
+
+        // The send loop was wired at start, so captions get audio.
+        continuation.yield(AudioChunk(data: Data([0x07]), sampleRate: 16000))
+        #expect(await eventually { socket.sentData.contains(Data([0x07])) })
+        await transcriber.stop()
+    }
+
+    @Test func startIsANoOpWhileTheStartupRetryIsRunning() async throws {
+        let tokenProvider = MockTokenProvider()
+        tokenProvider.setFailure(URLError(.timedOut))
+        let (transcriber, _, _) = makeTranscriber(tokenProvider: tokenProvider)
+        let (chunks, continuation) = makeChunkStream()
+        defer { continuation.finish() }
+
+        #expect(try await transcriber.start(chunks: chunks, sampleRate: 16000) == .retrying)
+
+        let (secondChunks, secondContinuation) = makeChunkStream()
+        defer { secondContinuation.finish() }
+        #expect(try await transcriber.start(chunks: secondChunks, sampleRate: 16000) == .alreadyActive)
+        await transcriber.stop()
+    }
+
+    @Test func stopDuringTheStartupRetryEndsIt() async throws {
+        let tokenProvider = MockTokenProvider()
+        tokenProvider.setFailure(URLError(.timedOut))
+        let (transcriber, factory, _) = makeTranscriber(tokenProvider: tokenProvider)
+        let (chunks, continuation) = makeChunkStream()
+        defer { continuation.finish() }
+
+        #expect(try await transcriber.start(chunks: chunks, sampleRate: 16000) == .retrying)
+        #expect(await eventually { tokenProvider.fetchCount >= 2 })
+
+        await transcriber.stop()
+        #expect(await transcriber.isActive == false)
+        // A fetch already in flight when stop ran may still land; after that
+        // nothing more is requested, even with the failure gone.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let countAfterStop = tokenProvider.fetchCount
+        tokenProvider.setFailure(nil)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(tokenProvider.fetchCount == countAfterStop)
+        #expect(factory.sockets.isEmpty)
+        #expect(await transcriber.isActive == false)
+    }
+
+    /// The subscription can lapse mid-recording: a reconnect that is refused
+    /// as not entitled ends the session instead of asking again.
+    @Test func notEntitledDuringReconnectEndsTheSession() async throws {
+        let (transcriber, factory, tokenProvider) = makeTranscriber()
+        let (chunks, continuation) = makeChunkStream()
+        defer { continuation.finish() }
+
+        let events = await transcriber.sessionEvents()
+        let received = EventCollector()
+        let collectTask = Task {
+            for await event in events { received.append(event) }
+        }
+        defer { collectTask.cancel() }
+
+        try await transcriber.start(chunks: chunks, sampleRate: 16000)
+        factory.sockets[0].deliver(beginMessage())
+        #expect(await eventually { await transcriber.connectionState == .streaming })
+
+        tokenProvider.setFailure(notEntitled)
+        factory.sockets[0].failConnection()
+
+        #expect(await eventually { await transcriber.isActive == false })
+        #expect(await eventually { received.events == [.streaming, .notEntitled] })
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(tokenProvider.fetchCount == 2)
+        #expect(factory.sockets.count == 1)
+    }
+
+    final class EventCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _events: [StreamingTranscriber.SessionEvent] = []
+
+        var events: [StreamingTranscriber.SessionEvent] {
+            lock.lock(); defer { lock.unlock() }
+            return _events
+        }
+
+        func append(_ event: StreamingTranscriber.SessionEvent) {
+            lock.lock(); defer { lock.unlock() }
+            _events.append(event)
+        }
     }
 
     @Test func beginStartsStreamingAndTurnsAccumulate() async throws {
