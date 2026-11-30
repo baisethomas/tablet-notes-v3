@@ -318,3 +318,27 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Revisit when:** note persistence leaves UserDefaults.
 - **Approved by:** agent
 
+### D-20261129-2335-live-captions-startup-failure-typed — Live-caption startup failure is a typed value; a 403 from the token endpoint is the plan limit
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** `TranscriptionService` publishes `liveCaptionsStartupFailure: LiveCaptionsStartupFailure?` (`premiumRequired`, `unavailable`) instead of a user-facing string. The token provider turns a 403 from `assemblyai-live-token` into `LiveSessionTokenError.notEntitled`; only that maps to `premiumRequired`. On screen: `premiumRequired` shows no banner and changes the empty-transcript placeholder to "Live captions are part of Premium. Your recording will be transcribed when you finish."; `unavailable` shows a neutral one-line notice, "Live captions unavailable — still recording."; neither has Retry. The copy lives in `Views/LiveCaptionsNotice.swift`.
+- **Why:** The single red error with Retry read as a broken app to an account that simply was not paid (TAB-145). The server already decides who is paid, so the client only needs to tell that answer apart from a failure.
+- **Rejected / alternatives:** Checking the tier on the client before asking for a token: a second source of truth for entitlement, and entitlement logic is hard-stop territory. A paywall link in the placeholder: the owner chose plain text. Keeping a Retry for real failures: an established session reconnects by itself, and a notice with a button reads as an error again.
+- **Consequences:** If the endpoint ever uses 403 for something other than "not paid", the client will show the Premium text for it. A startup failure that is not a 403 does not retry by itself; captions stay off for that recording unless the screen is reopened. The server contract is unchanged.
+- **Revisit when:** the token endpoint changes its status codes, or the owner wants an upgrade link in the placeholder.
+- **Approved by:** owner (design approved in TAB-145); recorded by agent
+- **Amended 2026-11-29 (PR #112 review round 1):** the consequence above that a non-403 startup failure "does not retry by itself" no longer holds, and the rejected alternative "keeping a Retry for real failures" stays rejected for a different reason. See D-20261129-2350-live-captions-startup-retry. The rest of this entry stands.
+
+### D-20261129-2350-live-captions-startup-retry — A failed first caption connection retries in the background; the plan limit never retries
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** When the first connection in `StreamingTranscriber.start` fails for anything other than `LiveSessionTokenError.notEntitled`, the session stays alive and enters the same degraded, backoff, reconnect loop a dropped connection uses, with the send loop already wired. `start` returns an outcome (`connected`, `retrying`, `alreadyActive`, `superseded`) and throws only for `notEntitled`. `notEntitled` is terminal wherever it appears: on the first attempt nothing is scheduled, and on a later reconnect the session ends. The neutral notice shows while retrying and clears when the session reports streaming. There is still no button. `TranscriptionService` drops any start outcome that arrives after a stop.
+- **Why:** Without this a brief network or server failure at the moment recording starts switched captions off for the whole recording, with no way back short of reopening the screen (PR #112 review). The owner chose background retry over a Retry button. An unpaid account must not cause repeated requests to the token endpoint.
+- **Rejected / alternatives:** A "Restart captions" button on the notice: the owner wants no button, and it makes the notice read as an error. Retrying `notEntitled` in case the subscription is renewed mid-recording: it would ask the token endpoint every 30 seconds for the length of a sermon; the next recording picks up a renewal.
+- **Consequences:** A persistent non-plan failure asks the token endpoint about every 30 seconds (the existing backoff cap) for as long as the recording runs, the same as a mid-recording drop already did. If the subscription lapses during a recording, captions stop at the next reconnect and do not come back for that recording. Amends one consequence of D-20261129-2335.
+- **Revisit when:** the token endpoint's rate limit is hit by the retry loop, or the owner wants the notice for mid-recording drops as well (today it is shown only for a failed start).
+- **Approved by:** owner (answered yes to background retry on the PR #112 review round); recorded by agent

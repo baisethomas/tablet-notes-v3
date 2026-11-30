@@ -12,27 +12,43 @@ class TranscriptionService: NSObject, ObservableObject {
     private let transcriptSubject = CurrentValueSubject<String, Never>("")
     var transcriptPublisher: AnyPublisher<String, Never> { transcriptSubject.eraseToAnyPublisher() }
 
-    /// User-facing notice shown when live captions can't start. Exposed as a
-    /// constant so the view can tell *its* live-caption banner apart from
-    /// other transcript notices and clear only that one.
-    static let liveCaptionsUnavailableMessage = "Live captions couldn't start. Your recording is still being saved and will be transcribed when you finish."
-
-    /// Set when live transcription startup fails (e.g. the backend token
-    /// endpoint denies a free-tier user or is unavailable), cleared on a
-    /// successful start. Recording is unaffected — the audio is still saved and
-    /// transcribed after recording — so the UI surfaces this as a non-blocking
-    /// notice rather than an error.
-    @Published var liveStartupError: String?
+    /// Why live captions did not start, or nil when they started (or were
+    /// stopped). Recording is unaffected either way: the audio is still saved
+    /// and transcribed afterwards, so the UI treats this as information, not
+    /// as an app error (TAB-145).
+    @Published private(set) var liveCaptionsStartupFailure: LiveCaptionsStartupFailure?
 
     // Service instances
     private let assemblyAITranscriptionService = AssemblyAITranscriptionService()
-    private let liveTranscriber = StreamingTranscriber()
+    private let liveTranscriber: StreamingTranscriber
+    /// Where caption audio comes from. Injected so tests never touch the
+    /// shared capture engine.
+    private let makeCaptionChunks: () -> AsyncStream<AudioChunk>
     private let settingsService = SettingsService.shared
     private let authManager = AuthenticationManager.shared
     private var transcriptForwardingTask: Task<Void, Never>?
+    private var sessionEventsTask: Task<Void, Never>?
+    /// Bumped by every stop. A start that was still waiting when the stop
+    /// happened compares against it and drops its outcome, so a late failure
+    /// cannot repopulate a notice the stop already cleared.
+    private var liveSessionEpoch = 0
+    /// The epoch whose session has reached streaming, so a "retrying" outcome
+    /// that is handled after the retry already succeeded cannot bring the
+    /// notice back.
+    private var streamingEpoch: Int?
+
+    init(
+        liveTranscriber: StreamingTranscriber = StreamingTranscriber(),
+        makeCaptionChunks: @escaping () -> AsyncStream<AudioChunk> = { AudioCaptureEngine.shared.makeCaptionStream() }
+    ) {
+        self.liveTranscriber = liveTranscriber
+        self.makeCaptionChunks = makeCaptionChunks
+        super.init()
+    }
 
     deinit {
         transcriptForwardingTask?.cancel()
+        sessionEventsTask?.cancel()
     }
 
     /// Gets the effective transcription provider from SettingsService
@@ -52,7 +68,7 @@ class TranscriptionService: NSObject, ObservableObject {
     }
 
     @MainActor
-    private func startLiveCaptions(provider: TranscriptionProvider) async {
+    func startLiveCaptions(provider: TranscriptionProvider) async {
         switch provider {
         case .assemblyAILive:
             break
@@ -86,15 +102,45 @@ class TranscriptionService: NSObject, ObservableObject {
             }
         }
 
+        // Hear about what happens after start() returns: a background retry
+        // reaching streaming clears the notice by itself.
+        let epoch = liveSessionEpoch
+        let events = await liveTranscriber.sessionEvents()
+        sessionEventsTask?.cancel()
+        sessionEventsTask = Task { @MainActor [weak self] in
+            for await event in events {
+                guard let self, self.liveSessionEpoch == epoch else { return }
+                switch event {
+                case .streaming:
+                    self.streamingEpoch = epoch
+                    self.liveCaptionsStartupFailure = nil
+                case .notEntitled:
+                    self.liveCaptionsStartupFailure = .premiumRequired
+                }
+            }
+        }
+
         // Captions consume the capture engine's chunk stream; they never touch
         // audio hardware. If this fails, recording is unaffected.
-        let chunks = AudioCaptureEngine.shared.makeCaptionStream()
+        let chunks = makeCaptionChunks()
         do {
-            try await liveTranscriber.start(chunks: chunks, sampleRate: AudioCaptureEngine.captionSampleRate)
-            liveStartupError = nil
+            let outcome = try await liveTranscriber.start(chunks: chunks, sampleRate: AudioCaptureEngine.captionSampleRate)
+            // A stop while we were waiting owns the published value now.
+            guard epoch == liveSessionEpoch else { return }
+            switch outcome {
+            case .connected:
+                liveCaptionsStartupFailure = nil
+            case .retrying:
+                if streamingEpoch != epoch {
+                    liveCaptionsStartupFailure = .unavailable
+                }
+            case .alreadyActive, .superseded:
+                break
+            }
         } catch {
+            guard epoch == liveSessionEpoch else { return }
             print("[TranscriptionService] Failed to start live captions: \(error)")
-            liveStartupError = Self.liveCaptionsUnavailableMessage
+            liveCaptionsStartupFailure = LiveCaptionsStartupFailure(error)
         }
     }
 
@@ -102,6 +148,12 @@ class TranscriptionService: NSObject, ObservableObject {
         print("[TranscriptionService] Stopping transcription...")
         transcriptForwardingTask?.cancel()
         transcriptForwardingTask = nil
+        sessionEventsTask?.cancel()
+        sessionEventsTask = nil
+        // A startup failure describes the recording that just ended, and
+        // anything a still-pending start reports from here on is stale.
+        liveSessionEpoch += 1
+        liveCaptionsStartupFailure = nil
         Task {
             await liveTranscriber.stop()
         }

@@ -75,6 +75,7 @@ struct RecordingView: View {
     @State private var audioFileURL: URL? = nil
     @State private var isProcessingTranscript = false
     @State private var transcriptProcessingError: String? = nil
+    @State private var liveCaptionsNoticeDismissed = false
     @State private var sectionFocus: RecordingFocus = .split
     @FocusState private var isNotesFocused: Bool
     private let processingCoordinator = SermonProcessingCoordinator.shared
@@ -88,6 +89,7 @@ struct RecordingView: View {
             VStack(spacing: 0) {
                 svTopBar
                 svErrorBanner
+                svLiveCaptionsNotice
                 svNotesArea
                 svAmbientTranscript
             }
@@ -136,15 +138,9 @@ struct RecordingView: View {
             transcript = newTranscript
             scheduleTranscriptAnalysis(newTranscript)
         }
-        .onReceive(transcriptionService.$liveStartupError) { message in
-            withAnimation {
-                if let message {
-                    transcriptProcessingError = message
-                } else if transcriptProcessingError == TranscriptionService.liveCaptionsUnavailableMessage {
-                    // Live captions recovered — clear only our own banner, never
-                    // an unrelated notice (e.g. "Recording was interrupted").
-                    transcriptProcessingError = nil
-                }
+        .onReceive(transcriptionService.$liveCaptionsStartupFailure) { failure in
+            if !LiveCaptionsNotice.dismissalSurvives(failure) {
+                liveCaptionsNoticeDismissed = false
             }
         }
         .onReceive(noteService.notesPublisher) { updatedNotes in
@@ -308,10 +304,9 @@ struct RecordingView: View {
                     .foregroundStyle(Color.SV.error.opacity(0.8))
                     .lineLimit(1)
                 Spacer()
-                if let url = audioFileURL {
+                if bannerRetryAction() != nil {
                     Button("Retry") {
-                        let title = Sermon.fallbackTitle()
-                        processTranscription(title: title, date: Date(), url: url)
+                        retryFromBanner()
                     }
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(Color.SV.primary)
@@ -327,6 +322,41 @@ struct RecordingView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 10)
             .background(Color.SV.error.opacity(0.07))
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    /// Live captions could not start for a reason other than the plan. Not
+    /// an app error and not actionable (they keep retrying in the background
+    /// and the notice clears when they connect), so: neutral colour, one
+    /// line, no Retry (TAB-145).
+    @ViewBuilder
+    private var svLiveCaptionsNotice: some View {
+        if !liveCaptionsNoticeDismissed,
+           let notice = LiveCaptionsNotice.banner(
+               for: transcriptionService.liveCaptionsStartupFailure,
+               isRecording: isRecordingStarted
+           ) {
+            HStack(spacing: 10) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.SV.onSurface.opacity(0.5))
+                Text(notice)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.SV.onSurface.opacity(0.6))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    withAnimation { liveCaptionsNoticeDismissed = true }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.SV.onSurface.opacity(0.4))
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .background(Color.SV.surfaceContainerLow)
             .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
@@ -486,7 +516,7 @@ struct RecordingView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text(transcript.isEmpty ? "...spoken words will appear here..." : transcript)
+                            Text(transcript.isEmpty ? LiveCaptionsNotice.placeholder(for: transcriptionService.liveCaptionsStartupFailure) : transcript)
                                 .font(.system(size: 15, design: .serif))
                                 .foregroundStyle(Color.SV.onSurface.opacity(transcript.isEmpty ? 0.28 : 0.5))
                                 .italic(transcript.isEmpty)
@@ -739,6 +769,25 @@ struct RecordingView: View {
         let title = Sermon.fallbackTitle()
         if let url = audioURL {
             processTranscription(title: title, date: Date(), url: url)
+        }
+    }
+
+    private func bannerRetryAction() -> RecordingBannerRetry? {
+        RecordingBannerRetry.action(
+            isRecording: recordingService.isRecording,
+            audioFileURL: audioFileURL
+        )
+    }
+
+    /// The banner's Retry. Decided again at tap time, from the service's own
+    /// recording state, so a banner drawn before the state changed can never
+    /// run the completed-recording save on a live recording (TAB-144).
+    private func retryFromBanner() {
+        switch bannerRetryAction() {
+        case .saveCompletedRecording(let url):
+            processTranscription(title: Sermon.fallbackTitle(), date: Date(), url: url)
+        case nil:
+            break
         }
     }
 
