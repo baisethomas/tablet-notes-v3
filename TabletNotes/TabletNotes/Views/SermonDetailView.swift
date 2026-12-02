@@ -103,6 +103,8 @@ struct SermonDetailView: View {
     var onBack: (() -> Void)?
     /// TAB-119. Nil hides the opt-in card (previews, until the app root wires it).
     var scriptureReminders: (any ScriptureReminderScheduling)?
+    /// TAB-133. Nil in previews.
+    var analyticsService: (any AnalyticsServiceProtocol)?
 
     @Environment(\.modelContext) private var modelContext
     @State private var selectedTab: Tab = .summary
@@ -842,6 +844,7 @@ struct SermonDetailView: View {
                 return
             }
             setupAudioSessionForPlayback()
+            logAudioPlaybackStartedIfNeeded(wasPlaying: isPlaying, sermon: sermon)
             player.play()
             isPlaying = true
             startTimer()
@@ -864,6 +867,7 @@ struct SermonDetailView: View {
             return
         }
         setupAudioSessionForPlayback()
+        logAudioPlaybackStartedIfNeeded(wasPlaying: isPlaying, sermon: sermon)
         player.currentTime = timestamp
         player.play()
         isPlaying = true
@@ -956,6 +960,15 @@ struct SermonDetailView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             isRetryingTranscription = false
         }
+    }
+
+    private func logAudioPlaybackStartedIfNeeded(wasPlaying: Bool, sermon: Sermon) {
+        UsageEventCallSites.logAudioPlaybackStartedIfNeeded(
+            analytics: analyticsService,
+            wasPlaying: wasPlaying,
+            sermon: sermon,
+            sermons: sermonService.sermons
+        )
     }
 
     private func generateSummaryForSermon(_ sermon: Sermon) {

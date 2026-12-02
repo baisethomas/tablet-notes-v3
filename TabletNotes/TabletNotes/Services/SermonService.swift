@@ -52,6 +52,8 @@ class SermonService {
     private var syncService: (any SyncServiceProtocol)?
     /// Injected by the app root (TAB-119). Nil in tests and previews.
     private var scriptureReminderScheduler: (any ScriptureReminderScheduling)?
+    /// Injected by the app root (TAB-133). Nil in tests that do not assert usage events.
+    private var analytics: (any AnalyticsServiceProtocol)?
     private var subscriptionService: (any SubscriptionServiceProtocol)?
     private var hasAttemptedInterruptedRecordingRecovery = false
     private var recoveredInterruptedSermonIDs: [UUID] = []
@@ -63,6 +65,11 @@ class SermonService {
     var limitReachedMessage: String?
     var searchText: String = "" {
         didSet {
+            let wasEmpty = oldValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isEmpty = searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if wasEmpty && !isEmpty {
+                analytics?.logEvent(UsageEvent.searchUsed.rawValue, parameters: nil)
+            }
             applyFilters()
         }
     }
@@ -103,6 +110,10 @@ class SermonService {
 
     func setScriptureReminderScheduler(_ scheduler: any ScriptureReminderScheduling) {
         self.scriptureReminderScheduler = scheduler
+    }
+
+    func setAnalytics(_ analytics: any AnalyticsServiceProtocol) {
+        self.analytics = analytics
     }
     
     @MainActor
@@ -1103,6 +1114,7 @@ class SermonService {
     }
 
     private func clearRecordingNoteSessions() {
+        NoteService.drainPendingPersistence()
         let defaults = UserDefaults.standard
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("recordingSessionNotes") {
             defaults.removeObject(forKey: key)

@@ -315,6 +315,7 @@ class SubscriptionService: ObservableObject, SubscriptionServiceProtocol {
             currentTier = .free
             subscriptionStatus = .free
         }
+        UsageEntitlementSync.apply(currentTier.rawValue)
     }
     
     private func updateUserSubscription(signedTransaction: String, transaction: Transaction, product: Product) async {
@@ -330,6 +331,7 @@ class SubscriptionService: ObservableObject, SubscriptionServiceProtocol {
             )
 
             user.subscriptionTier = verified.subscriptionTier
+            UsageEntitlementSync.apply(user.subscriptionTier)
             user.subscriptionStatus = verified.subscriptionStatus
             user.subscriptionProductId = verified.subscriptionProductId ?? product.id
             user.subscriptionPurchaseDate = Self.parseISODate(verified.subscriptionPurchaseDate) ?? transaction.purchaseDate

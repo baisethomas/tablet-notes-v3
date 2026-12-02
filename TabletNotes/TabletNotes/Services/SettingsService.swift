@@ -269,6 +269,7 @@ class SettingsService: ObservableObject {
         
         print("[SettingsService] Manually fixing subscription data inconsistency")
         currentUser.fixSubscriptionDataInconsistency()
+        UsageEntitlementSync.apply(currentUser.subscriptionTier)
         
         // Re-validate transcription provider after fix
         validateTranscriptionProvider()
