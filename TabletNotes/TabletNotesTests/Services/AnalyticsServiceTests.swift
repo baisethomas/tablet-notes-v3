@@ -277,7 +277,7 @@ struct AnalyticsServiceTests {
 
         #expect(configureCallCount == 1)
         #expect(collectionAtConfigure == false)
-        #expect(backend.collectionEnabledCalls == [false])
+        #expect(backend.collectionEnabledCalls == [false, false])
         #expect(UsageAnalyticsEnabledSource.shared.current() == false)
     }
 

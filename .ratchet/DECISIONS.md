@@ -342,3 +342,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** A persistent non-plan failure asks the token endpoint about every 30 seconds (the existing backoff cap) for as long as the recording runs, the same as a mid-recording drop already did. If the subscription lapses during a recording, captions stop at the next reconnect and do not come back for that recording. Amends one consequence of D-20261129-2335.
 - **Revisit when:** the token endpoint's rate limit is hit by the retry loop, or the owner wants the notice for mid-recording drops as well (today it is shown only for a failed start).
 - **Approved by:** owner (answered yes to background retry on the PR #112 review round); recorded by agent
+
+### D-20261202-0319-post-configure-collection-reapply — Reapply collection after configure; disable automatic screen reporting
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-01
+- **Decision:** `UsageAnalyticsConsent.applyThenConfigure` applies the Settings `analyticsEnabled` value, calls `FirebaseApp.configure()`, then reapplies the same value through the same backend (`Analytics.setAnalyticsCollectionEnabled`). Keep the pre-configure apply. `Info.plist` sets `FirebaseAutomaticScreenReportingEnabled` to NO. Do not set `FIREBASE_ANALYTICS_COLLECTION_ENABLED`. Collection stays enabled while the switch is ON so the eight listed events can fire.
+- **Why:** 1.0.1 users who opted out and then upgrade must send no automatic events on their first 1.0.2 launch; `FirebaseApp.configure()` can reset collection. Automatic screen views are not in the TAB-133 event list. Baise approved this send-back on 2026-12-01 via Master Chief.
+- **Rejected / alternatives:** `FIREBASE_ANALYTICS_COLLECTION_ENABLED=false` in the plist — would suppress the eight listed events unless collection is turned on, and was not part of the send-back. Suppressing `first_open` / `session_start` / `user_engagement` while the switch is ON — not authorized. Rewriting D-20261129-1954 — forbidden (append-only).
+- **Consequences:** An opted-out 1.0.1 upgrade gets collection disabled both before and after configure. Opted-in users may still emit Firebase automatic events other than screen views. Client-only.
+- **Revisit when:** the owner wants automatic events suppressed while the switch is ON, or TAB-136 privacy details land.
+- **Approved by:** Baise, 2026-12-01

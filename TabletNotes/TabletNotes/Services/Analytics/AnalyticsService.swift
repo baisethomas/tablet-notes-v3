@@ -46,7 +46,9 @@ enum UsageAnalyticsConsent {
 
     /// Persisted opt-out must run before `FirebaseApp.configure()` so automatic
     /// events (`first_open`, `session_start`, `user_engagement`) are not emitted
-    /// on launch for a user who already opted out.
+    /// on launch for a user who already opted out. Reapply the same value after
+    /// configure so a 1.0.1 opt-out still wins on the first 1.0.2 launch
+    /// (`FirebaseApp.configure()` can reset collection).
     static func applyThenConfigure(
         enabled: Bool,
         backend: any AnalyticsBackend,
@@ -54,6 +56,7 @@ enum UsageAnalyticsConsent {
     ) {
         apply(enabled, backend: backend)
         configureFirebase()
+        apply(enabled, backend: backend)
     }
 }
 
