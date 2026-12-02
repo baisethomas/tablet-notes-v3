@@ -281,6 +281,32 @@ struct AnalyticsServiceTests {
         #expect(UsageAnalyticsEnabledSource.shared.current() == false)
     }
 
+    /// 1.0.1 opt-out must be reapplied after `FirebaseApp.configure()` so the
+    /// first 1.0.2 launch does not emit automatic events. Order is
+    /// apply(value) → configure → apply(value) for both ON and OFF.
+    @Test(arguments: [false, true])
+    func applyThenConfigureReappliesCollectionAfterConfigure(_ enabled: Bool) {
+        let backend = MockAnalyticsBackend()
+        let previous = UsageAnalyticsEnabledSource.shared.current()
+        defer { UsageAnalyticsEnabledSource.shared.update(previous) }
+
+        var collectionCallsAtConfigure: [Bool] = []
+        var configureCallCount = 0
+        UsageAnalyticsConsent.applyThenConfigure(
+            enabled: enabled,
+            backend: backend,
+            configureFirebase: {
+                configureCallCount += 1
+                collectionCallsAtConfigure = backend.collectionEnabledCalls
+            }
+        )
+
+        #expect(configureCallCount == 1)
+        #expect(collectionCallsAtConfigure == [enabled])
+        #expect(backend.collectionEnabledCalls == [enabled, enabled])
+        #expect(UsageAnalyticsEnabledSource.shared.current() == enabled)
+    }
+
     @Test func entitlementTierFollowsProductionSyncWhenUserIdUnchanged() {
         let backend = MockAnalyticsBackend()
         let previous = UsageEntitlementSource.shared.current()
