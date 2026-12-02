@@ -17,6 +17,7 @@ import Firebase
 @main
 struct TabletNotesApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
     let container: ModelContainer
     let modelContext: ModelContext
     /// Built exactly once, here, for the life of the process (TAB-114).
@@ -28,10 +29,18 @@ struct TabletNotesApp: App {
     /// Scripture reminders (TAB-119): built here, injected into the views and
     /// into SermonService for the delete/archive/sign-out cancels.
     let scriptureReminderScheduler: ScriptureReminderScheduler
+    /// Usage events (TAB-133): built here, injected; never constructed in a view init.
+    let analyticsService: AnalyticsService
+    let analyticsBackend: FirebaseAnalyticsBackend
     @StateObject private var deepLinkHandler = DeepLinkHandler()
     
     init() {
-        FirebaseApp.configure()
+        analyticsBackend = FirebaseAnalyticsBackend()
+        UsageAnalyticsConsent.applyThenConfigure(
+            enabled: SettingsService.shared.analyticsEnabled,
+            backend: analyticsBackend,
+            configureFirebase: { FirebaseApp.configure() }
+        )
 
         // Build the store from the current model set. SwiftData lightweight
         // migration handles compatible changes automatically; the destructive
@@ -105,6 +114,18 @@ struct TabletNotesApp: App {
             verseFetcher: BibleVerseTextFetcher(bibleService: BibleAPIService())
         )
         sermonService.setScriptureReminderScheduler(scriptureReminderScheduler)
+
+        let analytics = AnalyticsService(
+            backend: analyticsBackend,
+            isEnabled: { UsageAnalyticsEnabledSource.shared.current() },
+            entitlementTier: { UsageEntitlementSource.shared.current() }
+        )
+        analyticsService = analytics
+        sermonService.setAnalytics(analytics)
+        NoteService.analytics = analytics
+        RecordingService.analytics = analytics
+        ScriptureReminderTapRouter.shared.analytics = analytics
+        UsageEntitlementSync.apply(AuthenticationManager.shared.currentUser?.subscriptionTier)
     }
 
     var body: some Scene {
@@ -113,11 +134,28 @@ struct TabletNotesApp: App {
                 modelContext: modelContext,
                 sermonService: sermonService,
                 syncService: syncService,
-                scriptureReminderScheduler: scriptureReminderScheduler
+                scriptureReminderScheduler: scriptureReminderScheduler,
+                analyticsService: analyticsService
             )
                 .requiresAuthentication()
                 .environment(\.authManager, AuthenticationManager.shared)
                 .environmentObject(deepLinkHandler)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    switch phase {
+                    case .active:
+                        UsageAnalyticsConsent.apply(
+                            SettingsService.shared.analyticsEnabled,
+                            backend: analyticsBackend
+                        )
+                        let tier = AuthenticationManager.shared.currentUser?.subscriptionTier
+                        UsageEntitlementSync.apply(tier)
+                        analyticsService.applicationDidBecomeActive(entitlementTier: tier)
+                    case .background:
+                        analyticsService.applicationDidEnterBackground()
+                    default:
+                        break
+                    }
+                }
                 .onOpenURL { url in
                     #if canImport(GoogleSignIn)
                     if GIDSignIn.sharedInstance.handle(url) {

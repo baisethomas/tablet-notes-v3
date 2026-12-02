@@ -281,6 +281,43 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Revisit when:** 1.0.1 is out of the wild and the wire can carry a native array, or TAB-74 replaces the sync contract.
 - **Approved by:** owner, via the TAB-40 brief (PR #105). The brief required stringify onto the existing `segments` key.
 
+### D-20261129-1954-firebase-usage-events — Firebase is the usage-event provider
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** TAB-133 usage events go through the already-linked Firebase Analytics SDK, behind `AnalyticsServiceProtocol`. `AnalyticsService` is built once at the app root and injected (D-20260914-0000). The existing Settings "Usage Analytics" switch (`analyticsEnabled`, default on) gates every event. The event list is exactly: `app_opened`, `sermon_opened`, `audio_playback_started`, `search_used`, `note_written`, `recording_started`, `recording_completed`, `notification_opened`. Parameters are only the non-content facts: `service_type`, `is_newest_sermon`, `day_of_week`, `entitlement_tier`. No user id, email, or other identity is sent as a user property. No note text, transcript, summary, title, speaker, search query, or email is sent as a parameter.
+- **Why:** Baise approved Firebase as the provider on 2026-11-29. The SDK was already linked and `FirebaseApp.configure()` already runs in `TabletNotesApp.init`.
+- **Rejected / alternatives:** A different analytics provider — rejected; the owner chose Firebase. Extra events (daily page, responses, screen views) — out of scope. Identity user properties — forbidden by TAB-133.
+- **Consequences:** Client-only. App Store Connect privacy details and the privacy policy stay operator-reserved until TAB-136. `GoogleService-Info.plist` is not added or committed; CI continues to write a placeholder.
+- **Revisit when:** TAB-136 submits, or the owner wants dashboards or additional events.
+- **Approved by:** owner (Baise, 2026-11-29)
+
+### D-20261129-2010-firebase-provider-approval-scope — only the Firebase provider was owner-approved
+
+- **Status:** accepted
+- **Impact:** medium
+- **Supersedes:** the recorded-approval scope of D-20261129-1954-firebase-usage-events (that entry is not rewritten)
+- **Date:** 2026-11-29
+- **Decision:** The only owner approval recorded for TAB-133 is Baise approving Firebase as the analytics provider on 2026-11-29. The event list, parameter allowlist, and the existing Settings `analyticsEnabled` switch come from TAB-133 / the brief, not from a separate Baise approval. Do not treat those constraints as owner-approved beyond the issue and brief.
+- **Why:** D-20261129-1954 bundled TAB-133's event list, allowlist, and switch into an owner-approved decision. That overclaims what Baise approved. Append-only correction.
+- **Rejected / alternatives:** Rewriting D-20261129-1954 — forbidden (append-only). Claiming the brief approved anything else — it did not.
+- **Consequences:** Future agents must not expand "Baise approved Firebase" into an approval of product scope beyond the provider choice.
+- **Revisit when:** the owner records a further analytics decision.
+- **Approved by:** agent (correction of recorded-approval scope; no new product decision)
+
+### D-20261129-2053-note-session-wipe-drains-persistence — account-deletion wipe waits for in-flight note persists
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-11-29
+- **Decision:** `SermonService.clearRecordingNoteSessions` calls `NoteService.drainPendingPersistence()` before enumerating `UserDefaults` keys. `addNote` persists asynchronously on a shared serial queue; a wipe that scans keys without draining can miss a write that lands after the scan, so the note survives `deleteAllLocalUserData`.
+- **Why:** ios-simulator on `d84389c` (run 46305352767) failed `SermonServiceSaveTests.deleteAllLocalUserDataRemovesSermonRowsAudioOrphansAndNoteSessions` for that race. `clearSession` already drains the same queue before removing its key.
+- **Rejected / alternatives:** Skipping the test — unflagged skip, forbidden. Flushing only in the test — would not fix the production wipe. Claiming Baise approved the drain — he did not.
+- **Consequences:** Account deletion waits for at most the pending note encodes on the serial queue. Same FIFO as `clearSession`.
+- **Revisit when:** note persistence leaves UserDefaults.
+- **Approved by:** agent
+
 ### D-20261129-2335-live-captions-startup-failure-typed — Live-caption startup failure is a typed value; a 403 from the token endpoint is the plan limit
 
 - **Status:** accepted
@@ -305,3 +342,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** A persistent non-plan failure asks the token endpoint about every 30 seconds (the existing backoff cap) for as long as the recording runs, the same as a mid-recording drop already did. If the subscription lapses during a recording, captions stop at the next reconnect and do not come back for that recording. Amends one consequence of D-20261129-2335.
 - **Revisit when:** the token endpoint's rate limit is hit by the retry loop, or the owner wants the notice for mid-recording drops as well (today it is shown only for a failed start).
 - **Approved by:** owner (answered yes to background retry on the PR #112 review round); recorded by agent
+
+### D-20261202-0319-post-configure-collection-reapply — Reapply collection after configure; disable automatic screen reporting
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-01
+- **Decision:** `UsageAnalyticsConsent.applyThenConfigure` applies the Settings `analyticsEnabled` value, calls `FirebaseApp.configure()`, then reapplies the same value through the same backend (`Analytics.setAnalyticsCollectionEnabled`). Keep the pre-configure apply. `Info.plist` sets `FirebaseAutomaticScreenReportingEnabled` to NO. Do not set `FIREBASE_ANALYTICS_COLLECTION_ENABLED`. Collection stays enabled while the switch is ON so the eight listed events can fire.
+- **Why:** 1.0.1 users who opted out and then upgrade must send no automatic events on their first 1.0.2 launch; `FirebaseApp.configure()` can reset collection. Automatic screen views are not in the TAB-133 event list. Baise approved this send-back on 2026-12-01 via Master Chief.
+- **Rejected / alternatives:** `FIREBASE_ANALYTICS_COLLECTION_ENABLED=false` in the plist — would suppress the eight listed events unless collection is turned on, and was not part of the send-back. Suppressing `first_open` / `session_start` / `user_engagement` while the switch is ON — not authorized. Rewriting D-20261129-1954 — forbidden (append-only).
+- **Consequences:** An opted-out 1.0.1 upgrade gets collection disabled both before and after configure. Opted-in users may still emit Firebase automatic events other than screen views. Client-only.
+- **Revisit when:** the owner wants automatic events suppressed while the switch is ON, or TAB-136 privacy details land.
+- **Approved by:** Baise, 2026-12-01

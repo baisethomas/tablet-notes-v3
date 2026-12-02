@@ -153,6 +153,7 @@ final class AuthenticationManager {
         authStatePublished = authService.authState
         if let user = authService.currentUser {
             user.fixSubscriptionDataInconsistency()
+            UsageEntitlementSync.apply(user.subscriptionTier)
             currentUser = user
         }
 
@@ -197,6 +198,7 @@ final class AuthenticationManager {
                 // Fix subscription data inconsistencies before setting the user
                 if let user = user {
                     user.fixSubscriptionDataInconsistency()
+                    UsageEntitlementSync.apply(user.subscriptionTier)
                 }
                 
                 self?.currentUser = user

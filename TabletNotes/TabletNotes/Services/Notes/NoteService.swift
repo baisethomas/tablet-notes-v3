@@ -40,6 +40,15 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     /// the note, and the stop then saves nothing (9/6, 9/13).
     static var liveRecordingSessionProvider: () -> String? = { nil }
 
+    /// Injected by the app root (TAB-133). Shared default for `shared(for:)` instances.
+    static var analytics: (any AnalyticsServiceProtocol)?
+    /// Per-instance override so tests do not contend on the static.
+    var analytics: (any AnalyticsServiceProtocol)?
+    /// First persist of this session's primary note (TAB-133). Staging on
+    /// keystroke creates the in-memory note before `upsertPrimaryNote` /
+    /// `flushPersistedNotes`, so "is the array empty?" is the wrong signal.
+    private var hasLoggedPrimaryNotePersist = false
+
     private var isLiveRecordingSession: Bool {
         Self.liveRecordingSessionProvider() == sessionId
     }
@@ -143,6 +152,7 @@ class NoteService: NoteServiceProtocol, ObservableObject {
     func upsertPrimaryNote(text: String, timestamp: TimeInterval) {
         guard stagePrimaryNoteText(text, timestamp: timestamp) else { return }
         saveNotesToPersistence()
+        logPrimaryNotePersistIfNeeded()
         if let note = notes.first {
             print("[NoteService] Saved primary note id=\(note.id), characters=\(note.text.count), timestamp=\(note.timestamp), total=\(notes.count)")
         }
@@ -215,11 +225,23 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         }
     }
 
+    /// Blocks until every queued notes `UserDefaults` write has finished.
+    /// Account-deletion wipe must see those keys: `addNote` persists
+    /// asynchronously, and `clearRecordingNoteSessions` enumerates
+    /// `dictionaryRepresentation()` — a write that lands after the scan
+    /// would survive `deleteAllLocalUserData`.
+    static func drainPendingPersistence() {
+        persistenceQueue.sync {}
+    }
+
     /// Blocks until the current in-memory notes are written to UserDefaults.
     /// Use before leaving the recording screen or stopping from the mini-player
     /// so a fresh NoteService(sessionId:) sees the latest text.
     func flushPersistedNotes() {
         saveNotesToPersistence(synchronously: true)
+        if hasMutatedNotes, !isRetired, !notes.isEmpty {
+            logPrimaryNotePersistIfNeeded()
+        }
     }
 
     func addNote(text: String, timestamp: TimeInterval) {
@@ -228,16 +250,21 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         let note = Note(text: text, timestamp: timestamp)
         notes.append(note)
         saveNotesToPersistence()
+        logNoteWritten()
         print("[NoteService] Added note id=\(note.id), characters=\(text.count), timestamp=\(timestamp), total=\(notes.count)")
     }
 
     func updateNote(id: UUID, newText: String) {
         guard !isRetired else { return }
         if let idx = notes.firstIndex(where: { $0.id == id }) {
+            let previous = notes[idx].text
             hasMutatedNotes = true
             notes[idx].text = newText
             notes = notes
             saveNotesToPersistence()
+            if previous != newText {
+                logNoteWritten()
+            }
             print("[NoteService] Updated note id=\(id), characters=\(newText.count), total=\(notes.count)")
         } else {
             print("[NoteService] WARNING: Could not find note with id: \(id) to update")
@@ -281,5 +308,15 @@ class NoteService: NoteServiceProtocol, ObservableObject {
         Self.evictShared(sessionId: sessionId)
         print("[NoteService] Session cleared. Notes count now: \(notes.count)")
         return true
+    }
+
+    private func logPrimaryNotePersistIfNeeded() {
+        guard !hasLoggedPrimaryNotePersist else { return }
+        hasLoggedPrimaryNotePersist = true
+        logNoteWritten()
+    }
+
+    private func logNoteWritten() {
+        (analytics ?? Self.analytics)?.logEvent(UsageEvent.noteWritten.rawValue, parameters: nil)
     }
 }
