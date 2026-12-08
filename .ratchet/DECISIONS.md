@@ -369,12 +369,24 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 
 ### D-20261208-0825-blocked-upload-skips-create-only — A 413 block skips automatic audio create, not metadata sync; non-413 re-upload failure does not dispatch
 
-- **Status:** accepted
+- **Status:** superseded by D-20261208-0831-failed-permanent-retry-keeps-stage
 - **Impact:** medium
 - **Date:** 2026-12-08
 - **Decision:** `audioUploadBlock = too_large` skips only the automatic *create* (audio upload) for a sermon with no `remoteId`. A blocked sermon that already has a `remoteId` is still returned by `sermonsNeedingSync` and is pushed via `updateRemoteSermon` (metadata, notes, summary) — that path does not upload audio. Explicit Retry still clears the block. For `failed_permanent`, Retry re-uploads the local file first when it exists, then `POST /api/jobs retry:true` with the new `filePath`. A 413 on that re-upload sets the block and returns false. A non-413 re-upload error returns false, sets local `transcriptionStatus = failed` (so the UI is "Failed", not "Transcribing…"), and does **not** dispatch with a nil or stale path. Returning nil from the reuploader (no local file) still dispatches without `filePath` so Retry uses the cloud object. 413 logging, local-only `audioUploadBlock`, transcoding-failed after 1 attempt, and skipped moov preflight are unchanged from D-20261208-0745.
 - **Why:** Ternary on `c2c68e5` (PR #113): skipping the whole sermon while blocked dropped title/notes/summary pushes for sermons that already had a cloud row; continuing Retry after a transient re-upload error dispatched with `filePath: nil` against a possibly stale object. Master Chief approved this round.
 - **Rejected / alternatives:** Keep skipping every blocked sermon — loses metadata. Dispatch with nil after a non-413 re-upload error — the cloud object may be the one that already failed. Treating a missing local file as fatal — Retry must still use the cloud copy (existing UI copy).
 - **Consequences:** A 413 on first create still never retries the upload automatically. A later 413 on `failed_permanent` Retry blocks only the audio create; notes and title edits still go out on update. A network blip on Retry does not start a job.
+- **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
+- **Approved by:** agent, directed by Master Chief
+
+### D-20261208-0831-failed-permanent-retry-keeps-stage — Non-413 re-upload failure keeps failed_permanent; lastRetryFailed is local-only
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-08
+- **Decision:** On a `failed_permanent` Retry, a non-413 re-upload error still returns false and does not dispatch. `transcriptionStatus` stays `failed_permanent`. A local-only `Sermon.lastRetryFailed` flag (never synced, default false, cleared at the start of the next Retry) records the miss so the next Retry still takes the re-upload path. Rewriting the stage to `failed` is forbidden here: it would make `isFailedPermanent` false and the next Retry would dispatch with a nil/stale `filePath`. Waiting/Too large placeholder copy respects `hasLocalAudio` and must not claim the file is saved on this device when it is missing. Create-skip vs metadata-update from D-20261208-0825 is unchanged.
+- **Why:** Ternary ⛔ on `e9c3c5b` (PR #113): setting `transcriptionStatus = failed` after a transient re-upload error made the next Retry skip re-upload. Master Chief approved this round.
+- **Rejected / alternatives:** Keep rewriting to `failed` for a "Failed" list label — that breaks the next re-upload. A synced error field — would change the shared contract.
+- **Consequences:** List/detail stay on the `failed_permanent` copy ("Couldn't process" / "Couldn't Transcribe This Recording") after a network blip. The next Retry still re-uploads.
 - **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
 - **Approved by:** agent, directed by Master Chief

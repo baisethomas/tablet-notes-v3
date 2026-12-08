@@ -86,6 +86,30 @@ struct AudioUpload413Tests {
         )
         #expect(state?.title == "Too large to upload")
         #expect(state?.showsRetry == true)
+        #expect(state?.subtitle.contains("saved on this device") == true)
+    }
+
+    @Test func fourThirteenDetailCopyWithoutLocalFileDoesNotClaimSavedOnDevice() {
+        let state = sermonTranscriptPlaceholder(
+            transcriptionStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock,
+            hasLocalAudio: false
+        )
+        #expect(state?.title == "Too large to upload")
+        #expect(state?.subtitle.contains("doesn't have the recording file") == true)
+        #expect(state?.subtitle.contains("saved on this device") == false)
+    }
+
+    @Test func waitingToUploadWithoutLocalFileDoesNotClaimSavedOnDevice() {
+        let state = sermonTranscriptPlaceholder(
+            transcriptionStatus: "pending",
+            hasUploaded: false,
+            hasLocalAudio: false
+        )
+        #expect(state?.title == "Waiting to upload")
+        #expect(state?.subtitle.contains("doesn't have the recording file") == true)
+        #expect(state?.subtitle.contains("saved on this device") == false)
     }
 
     @Test func failedPermanentWithoutLocalFileSaysSo() {
@@ -509,7 +533,7 @@ struct FailedPermanentRetryReuploadTests {
         #expect(sermon.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
     }
 
-    @Test func retryReuploadNon413ErrorDoesNotDispatchAndSetsFailed() async throws {
+    @Test func retryReuploadNon413ErrorPreservesFailedPermanentAndRetriesReupload() async throws {
         let context = try makeContext()
         let sermon = Sermon(
             title: "Network blip",
@@ -541,18 +565,29 @@ struct FailedPermanentRetryReuploadTests {
         )
         coordinator.configure(modelContext: context, sermonService: sermonService)
 
-        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+        let first = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
 
-        #expect(!ok)
+        #expect(!first)
         #expect(reuploader.uploaded == [sermon.id])
         #expect(dispatcher.dispatched.isEmpty)
-        #expect(sermon.transcriptionStatus == "failed")
+        #expect(sermon.transcriptionStatus == SermonStageStatus.failedPermanent.rawValue)
+        #expect(sermon.lastRetryFailed)
         let (label, _) = sermonStatusText(
             transcriptionStatus: sermon.transcriptionStatus,
             summaryStatus: sermon.summaryStatus,
             hasUploaded: true
         )
-        #expect(label == "Failed")
+        #expect(label == "Couldn't process")
         #expect(label != "Transcribing...")
+
+        reuploader.errorToThrow = nil
+        let second = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(second)
+        #expect(reuploader.uploaded == [sermon.id, sermon.id])
+        #expect(dispatcher.dispatched.map(\.1) == [true])
+        #expect(dispatcher.dispatched.map(\.2) == ["user/retried.m4a"])
+        #expect(!sermon.lastRetryFailed)
+        #expect(sermon.transcriptionStatus == "processing")
     }
 }

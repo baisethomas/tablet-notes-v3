@@ -59,16 +59,22 @@ func sermonTranscriptPlaceholder(
     hasLocalAudio: Bool = true
 ) -> SermonTranscriptPlaceholder? {
     if AudioUploadFailure.shouldSkipAutomaticUpload(block: uploadBlock) {
+        let subtitle = hasLocalAudio
+            ? "This recording is saved on this device but the server refused the upload because the file is too large. It will not retry on its own. Tap Retry after the size limit is raised."
+            : "This device doesn't have the recording file. An earlier upload was refused because the file was too large. It will not retry on its own."
         return SermonTranscriptPlaceholder(
             title: "Too large to upload",
-            subtitle: "This recording is saved on this device but the server refused the upload because the file is too large. It will not retry on its own. Tap Retry after the size limit is raised.",
+            subtitle: subtitle,
             showsRetry: true
         )
     }
     if !hasUploaded {
+        let subtitle = hasLocalAudio
+            ? "This recording is saved on this device and has not reached the server yet. Tap Retry to upload it."
+            : "This device doesn't have the recording file, and it has not reached the server yet."
         return SermonTranscriptPlaceholder(
             title: "Waiting to upload",
-            subtitle: "This recording is saved on this device and has not reached the server yet. Tap Retry to upload it.",
+            subtitle: subtitle,
             showsRetry: true
         )
     }
