@@ -206,8 +206,10 @@ struct FailedPermanentRetryReuploadTests {
     final class SpyReuploader: SermonAudioReuploading {
         var uploaded: [UUID] = []
         var pathToReturn: String? = "user/retried.m4a"
+        var errorToThrow: Error?
         func reuploadLocalAudio(for sermonId: UUID) async throws -> String? {
             uploaded.append(sermonId)
+            if let errorToThrow { throw errorToThrow }
             return pathToReturn
         }
     }
@@ -339,5 +341,89 @@ struct FailedPermanentRetryReuploadTests {
         #expect(reuploader.uploaded.isEmpty)
         #expect(dispatcher.dispatched.map(\.1) == [true])
         #expect(dispatcher.dispatched.map(\.2) == [nil])
+    }
+
+    @Test func retryWithoutRemoteIdSkipsReuploadAndDispatchesNewJob() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Local only",
+            audioFileName: "local-only.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        // Retry with no remote row must sync first; the !hasRemote branch
+        // then dispatches retry:false (there is no dead job to revive).
+        coordinator.syncRunner = {
+            if (sermon.remoteId ?? "").isEmpty {
+                sermon.remoteId = "remote-after-sync"
+                try? context.save()
+            }
+        }
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(ok)
+        #expect(reuploader.uploaded.isEmpty)
+        #expect(dispatcher.dispatched.map(\.1) == [false])
+        #expect(dispatcher.dispatched.map(\.2) == [nil])
+        #expect(sermon.transcriptionStatus == "processing")
+    }
+
+    @Test func retryReupload413SetsTooLargeBlockAndDoesNotDispatch() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Still too big",
+            audioFileName: "still-too-big.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: SermonStageStatus.failedPermanent.rawValue,
+            remoteId: "remote-too-big"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        reuploader.errorToThrow = AudioUploadFailure.payloadTooLarge(statusCode: 413)
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {}
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(!ok)
+        #expect(reuploader.uploaded == [sermon.id])
+        #expect(dispatcher.dispatched.isEmpty)
+        #expect(sermon.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
     }
 }
