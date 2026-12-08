@@ -7,8 +7,25 @@ protocol ProcessingJobDispatching: AnyObject {
     ///
     /// Pass `retry: true` only for a deliberate user action after the pipeline
     /// stopped — automatic sweeps must leave it false (TAB-91).
+    ///
+    /// `filePath` is the storage object just uploaded; omit it so the server
+    /// uses the sermon row's own path.
     @discardableResult
-    func dispatch(sermonLocalId: UUID, retry: Bool) async -> Bool
+    func dispatch(sermonLocalId: UUID, retry: Bool, filePath: String?) async -> Bool
+}
+
+extension ProcessingJobDispatching {
+    @discardableResult
+    func dispatch(sermonLocalId: UUID, retry: Bool) async -> Bool {
+        await dispatch(sermonLocalId: sermonLocalId, retry: retry, filePath: nil)
+    }
+}
+
+@MainActor
+protocol SermonAudioReuploading: AnyObject {
+    /// Uploads the on-device file if it exists. Returns the storage path, or
+    /// `nil` when this device has no file (Retry then uses the cloud copy).
+    func reuploadLocalAudio(for sermonId: UUID) async throws -> String?
 }
 
 /// Client-side entry point to the durable pipeline (TAB-72).
@@ -34,7 +51,7 @@ final class ProcessingJobDispatcher: ProcessingJobDispatching {
     }
 
     @discardableResult
-    func dispatch(sermonLocalId: UUID, retry: Bool = false) async -> Bool {
+    func dispatch(sermonLocalId: UUID, retry: Bool = false, filePath: String? = nil) async -> Bool {
         guard !inFlight.contains(sermonLocalId) else { return false }
         inFlight.insert(sermonLocalId)
         defer { inFlight.remove(sermonLocalId) }
@@ -42,7 +59,7 @@ final class ProcessingJobDispatcher: ProcessingJobDispatching {
         do {
             let job = try await client.requestTranscription(
                 sermonLocalId: sermonLocalId,
-                filePath: nil,
+                filePath: filePath,
                 retry: retry
             )
             lastError = nil

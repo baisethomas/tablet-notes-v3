@@ -34,6 +34,9 @@ final class SermonProcessingCoordinator {
     }
 
     var processingDispatcher: (any ProcessingJobDispatching)?
+    /// Re-uploads the on-device audio before a `failed_permanent` Retry
+    /// (TAB-147). Nil in production until the green commit wires a default.
+    var audioReuploader: (any SermonAudioReuploading)?
     var processingObserver: ProcessingObserver?
     /// Scripture reminders (TAB-119). Reconciled after every sync pass because
     /// every lifecycle hook (launch, foreground, auth, network, maintenance)
@@ -503,6 +506,7 @@ final class SermonProcessingCoordinator {
         syncRunner = nil
         processingDispatcher = nil
         processingObserver = nil
+        audioReuploader = nil
         isDurableProcessingEnabled = { FeatureFlags.shared.durableProcessingPipeline }
     }
 }

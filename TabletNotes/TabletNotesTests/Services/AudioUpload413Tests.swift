@@ -1,0 +1,222 @@
+import Foundation
+import SwiftData
+import Testing
+@testable import TabletNotes
+
+@Suite("Audio upload 413 (TAB-147)")
+struct AudioUpload413Tests {
+
+    @Test func http413IsPayloadTooLarge() {
+        #expect(AudioUploadFailure.isPayloadTooLarge(statusCode: 413))
+        #expect(!AudioUploadFailure.isPayloadTooLarge(statusCode: 500))
+        #expect(!AudioUploadFailure.isPayloadTooLarge(statusCode: 201))
+        #expect(AudioUploadFailure.isPayloadTooLarge(AudioUploadFailure.payloadTooLarge(statusCode: 413)))
+        #expect(AudioUploadFailure.isPayloadTooLarge(UploadManagerError.createFailed(status: 413)))
+        #expect(AudioUploadFailure.isPayloadTooLarge(UploadManagerError.patchFailed(status: 413)))
+        #expect(!AudioUploadFailure.isPayloadTooLarge(UploadManagerError.createFailed(status: 500)))
+    }
+
+    @Test func tooLargeBlockSkipsAutomaticUpload() {
+        #expect(AudioUploadFailure.shouldSkipAutomaticUpload(block: AudioUploadFailure.tooLargeBlock))
+        #expect(!AudioUploadFailure.shouldSkipAutomaticUpload(block: nil))
+        #expect(!AudioUploadFailure.shouldSkipAutomaticUpload(block: "other"))
+    }
+
+    @Test func pendingDetailCopyIsWaitingToUploadWhenNotOnTheServer() {
+        let state = sermonTranscriptPlaceholder(
+            transcriptionStatus: "pending",
+            hasUploaded: false
+        )
+        #expect(state?.title == "Waiting to upload")
+        #expect(state?.showsRetry == true)
+        #expect(state?.subtitle.contains("Transcrib") == false)
+    }
+
+    @Test func fourThirteenDetailCopyIsTooLargeToUpload() {
+        let state = sermonTranscriptPlaceholder(
+            transcriptionStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )
+        #expect(state?.title == "Too large to upload")
+        #expect(state?.showsRetry == true)
+    }
+
+    @Test func failedPermanentWithoutLocalFileSaysSo() {
+        let state = sermonTranscriptPlaceholder(
+            transcriptionStatus: SermonStageStatus.failedPermanent.rawValue,
+            hasUploaded: true,
+            hasLocalAudio: false
+        )
+        #expect(state?.title == "Couldn't Transcribe This Recording")
+        #expect(state?.subtitle.contains("doesn't have the recording file") == true)
+        #expect(state?.showsRetry == true)
+    }
+}
+
+@Suite("413 blocked sermons are not retried on sync")
+@MainActor
+struct AudioUploadBlockSyncTests {
+    private let isolated = IsolatedRecoveryStore()
+
+    private func makeContext() throws -> ModelContext {
+        isolated.defaults.removeObject(forKey: "SermonService.localDataOwnerUserId")
+        let schema = Schema([
+            Sermon.self, Note.self, Transcript.self, Summary.self,
+            ProcessingJob.self, TranscriptSegment.self, ChatMessage.self,
+            User.self, UserNotificationSettings.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        return ModelContext(container)
+    }
+
+    @Test func sermonsNeedingSyncSkipsATooLargeBlock() throws {
+        let context = try makeContext()
+        let blocked = Sermon(
+            title: "Blocked",
+            audioFileName: "blocked.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        blocked.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+        context.insert(blocked)
+
+        let open = Sermon(
+            title: "Open",
+            audioFileName: "open.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        context.insert(open)
+        try context.save()
+
+        let repo = SermonSyncLocalRepository(modelContext: context)
+        let needing = try repo.sermonsNeedingSync()
+        #expect(needing.map(\.title) == ["Open"])
+    }
+}
+
+@Suite("Retry re-uploads local audio before dispatching")
+@MainActor
+struct FailedPermanentRetryReuploadTests {
+    private let isolated = IsolatedRecoveryStore()
+
+    final class SpyDispatcher: ProcessingJobDispatching {
+        var dispatched: [(UUID, Bool, String?)] = []
+        func dispatch(sermonLocalId: UUID, retry: Bool, filePath: String?) async -> Bool {
+            dispatched.append((sermonLocalId, retry, filePath))
+            return true
+        }
+    }
+
+    final class SpyReuploader: SermonAudioReuploading {
+        var uploaded: [UUID] = []
+        var pathToReturn: String? = "user/retried.m4a"
+        func reuploadLocalAudio(for sermonId: UUID) async throws -> String? {
+            uploaded.append(sermonId)
+            return pathToReturn
+        }
+    }
+
+    private func makeContext() throws -> ModelContext {
+        isolated.defaults.removeObject(forKey: "SermonService.localDataOwnerUserId")
+        let schema = Schema([
+            Sermon.self, Note.self, Transcript.self, Summary.self,
+            ProcessingJob.self, TranscriptSegment.self, ChatMessage.self,
+            User.self, UserNotificationSettings.self
+        ])
+        let container = try ModelContainer(
+            for: schema,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+        return ModelContext(container)
+    }
+
+    @Test func retryOnFailedPermanentReuploadsThenDispatchesWithPath() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Stopped",
+            audioFileName: "stopped.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: SermonStageStatus.failedPermanent.rawValue,
+            remoteId: "remote-stopped"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {}
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(ok)
+        #expect(reuploader.uploaded == [sermon.id])
+        #expect(dispatcher.dispatched.map(\.1) == [true])
+        #expect(dispatcher.dispatched.map(\.2) == ["user/retried.m4a"])
+    }
+
+    @Test func retryWithoutLocalFileDispatchesWithoutReuploadPath() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Cloud only",
+            audioFileName: "missing.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: SermonStageStatus.failedPermanent.rawValue,
+            remoteId: "remote-cloud"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        reuploader.pathToReturn = nil
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {}
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(ok)
+        #expect(reuploader.uploaded == [sermon.id])
+        #expect(dispatcher.dispatched.map(\.1) == [true])
+        #expect(dispatcher.dispatched.map(\.2) == [nil])
+    }
+}

@@ -125,6 +125,42 @@ struct SermonStatusTextTests {
         #expect(sermonStatusText(transcriptionStatus: "pending", summaryStatus: "pending").0 == "Transcribing...")
         #expect(sermonStatusText(transcriptionStatus: "complete", summaryStatus: "pending").0 == "Processing...")
     }
+
+    @Test("a recording that has not uploaded is never Transcribing")
+    func pendingWithoutUploadIsWaitingToUpload() {
+        // TAB-147: device-only pending used to read "Transcribing…" forever
+        // because the list only looked at transcriptionStatus.
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false
+        )
+        #expect(text == "Waiting to upload")
+        #expect(color == .orange)
+        #expect(text != "Transcribing...")
+    }
+
+    @Test("HTTP 413 is a distinct Too large to upload list state")
+    func payloadTooLargeIsLabeled() {
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )
+        #expect(text == "Too large to upload")
+        #expect(color == .red)
+    }
+
+    @Test("an uploaded pending sermon still says Transcribing")
+    func uploadedPendingStillTranscribing() {
+        let (text, _) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: true
+        )
+        #expect(text == "Transcribing...")
+    }
 }
 
 // TAB-54: unprocessed/failed recordings must be visibly annotated in the
@@ -141,6 +177,17 @@ struct SermonRowStatusBadgeTests {
     @Test("in-flight and failed recordings are labeled")
     func nonTerminalAndFailedRowsGetBadges() {
         #expect(sermonRowStatusBadge(transcriptionStatus: "pending", summaryStatus: "pending")?.0 == "Transcribing...")
+        #expect(sermonRowStatusBadge(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false
+        )?.0 == "Waiting to upload")
+        #expect(sermonRowStatusBadge(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )?.0 == "Too large to upload")
         #expect(sermonRowStatusBadge(transcriptionStatus: "processing", summaryStatus: "pending")?.0 == "Processing...")
         #expect(sermonRowStatusBadge(transcriptionStatus: "complete", summaryStatus: "pending")?.0 == "Processing...")
         #expect(sermonRowStatusBadge(transcriptionStatus: "failed", summaryStatus: "pending")?.0 == "Failed")
