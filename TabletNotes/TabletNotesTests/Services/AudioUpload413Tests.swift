@@ -142,6 +142,52 @@ struct AudioUploadBlockSyncTests {
         let needing = try repo.sermonsNeedingSync()
         #expect(needing.map(\.title) == ["Open"])
     }
+
+    /// Drives the real `SermonSyncEngine` catch: a 413 from the existing
+    /// remote-gateway double must persist `audioUploadBlock`, and the next
+    /// push must not retry that sermon.
+    @Test func syncEnginePushSetsTooLargeBlockOn413AndSkipsTheNextPass() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Too big",
+            audioFileName: "too-big.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let recorder = SyncServiceMergeTests.CallRecorder()
+        let gateway = SyncServiceMergeTests.SyncRemoteGatewaySpy(
+            recorder: recorder,
+            createResult: .failure(AudioUploadFailure.payloadTooLarge(statusCode: 413)),
+            fetchedRemoteSermonPages: [[], []]
+        )
+        let repo = SermonSyncLocalRepository(modelContext: context)
+        let engine = SermonSyncEngine(localRepository: repo, remoteGateway: gateway)
+        let userId = UUID()
+
+        #expect(try repo.sermonsNeedingSync().map(\.id) == [sermon.id])
+
+        _ = try await engine.sync(userId: userId)
+
+        let afterFirst = try context.fetch(FetchDescriptor<Sermon>())
+        #expect(afterFirst.count == 1)
+        #expect(afterFirst.first?.id == sermon.id)
+        #expect(afterFirst.first?.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
+        #expect(gateway.createCallCount == 1)
+        #expect(try repo.sermonsNeedingSync().isEmpty)
+
+        _ = try await engine.sync(userId: userId)
+
+        #expect(gateway.createCallCount == 1)
+        let afterSecond = try context.fetch(FetchDescriptor<Sermon>())
+        #expect(afterSecond.first?.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
+    }
 }
 
 @Suite("Retry re-uploads local audio before dispatching")
