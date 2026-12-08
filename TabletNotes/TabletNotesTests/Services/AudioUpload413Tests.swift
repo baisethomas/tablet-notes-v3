@@ -256,4 +256,42 @@ struct FailedPermanentRetryReuploadTests {
         #expect(dispatcher.dispatched.map(\.1) == [true])
         #expect(dispatcher.dispatched.map(\.2) == [nil])
     }
+
+    @Test func retryOnPendingUploadedSermonDoesNotReupload() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Already up",
+            audioFileName: "already.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            remoteId: "remote-pending"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {}
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(ok)
+        #expect(reuploader.uploaded.isEmpty)
+        #expect(dispatcher.dispatched.map(\.1) == [true])
+        #expect(dispatcher.dispatched.map(\.2) == [nil])
+    }
 }

@@ -305,8 +305,12 @@ final class SermonProcessingCoordinator {
             return true
         }
 
+        // Re-upload only for failed_permanent (TAB-147 / D-20261208-0745).
+        // A pending/failed sermon already has a cloud object; Retry must not
+        // PUT it again (a grown local file would 413 and abort a valid retry).
         var reuploadPath: String? = nil
-        if let reuploader = durableReuploader() {
+        let isFailedPermanent = sermon.transcriptionStatus == SermonStageStatus.failedPermanent.rawValue
+        if isFailedPermanent, let reuploader = durableReuploader() {
             do {
                 reuploadPath = try await reuploader.reuploadLocalAudio(for: sermonId)
             } catch {
