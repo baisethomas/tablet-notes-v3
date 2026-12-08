@@ -26,20 +26,23 @@ func sermonStatusText(
     hasUploaded: Bool = true,
     uploadBlock: String? = nil
 ) -> (String, Color) {
-    // Terminal states first. They fell through to the final `else` before
-    // TAB-85, so a recording the pipeline had given up on was listed as a green
-    // "Ready" — the row said done, the detail view said pending.
-    if transcriptionStatus == SermonStageStatus.failedPermanent.rawValue
+    // Upload block / not-yet-uploaded first so the list matches the detail
+    // placeholder: a failed_permanent sermon that just hit 413 must read
+    // "Too large to upload", not "Couldn't process". ContentView and
+    // SermonListView both call this helper (the list via sermonRowStatusBadge).
+    // Terminal pipeline states then follow; they used to fall through to
+    // "Ready" before TAB-85.
+    if AudioUploadFailure.shouldSkipAutomaticUpload(block: uploadBlock) {
+        return ("Too large to upload", .red)
+    } else if !hasUploaded {
+        return ("Waiting to upload", .orange)
+    } else if transcriptionStatus == SermonStageStatus.failedPermanent.rawValue
         || summaryStatus == SermonStageStatus.failedPermanent.rawValue {
         return ("Couldn't process", .red)
     } else if transcriptionStatus == SermonStageStatus.noSpeech.rawValue {
         return ("No speech detected", .secondary)
     } else if transcriptionStatus == "failed" || summaryStatus == "failed" {
         return ("Failed", .red)
-    } else if AudioUploadFailure.shouldSkipAutomaticUpload(block: uploadBlock) {
-        return ("Too large to upload", .red)
-    } else if !hasUploaded {
-        return ("Waiting to upload", .orange)
     } else if transcriptionStatus == "processing" || summaryStatus == "processing" {
         return ("Processing...", .orange)
     } else if transcriptionStatus == "pending" {

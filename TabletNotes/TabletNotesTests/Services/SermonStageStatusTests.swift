@@ -152,6 +152,31 @@ struct SermonStatusTextTests {
         #expect(color == .red)
     }
 
+    @Test("a failed_permanent sermon with a 413 block shows Too large to upload in the list")
+    func blockedFailedPermanentShowsTooLargeInList() {
+        // TAB-147 send-back: sermonStatusText used to check failed_permanent
+        // before the upload block, so a Retry that re-blocked on 413 listed
+        // "Couldn't process" while the detail tab said "Too large to upload".
+        // ContentView and SermonListView both read this helper.
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "failed_permanent",
+            summaryStatus: "pending",
+            hasUploaded: true,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )
+        #expect(text == "Too large to upload")
+        #expect(color == .red)
+        #expect(text != "Couldn't process")
+        #expect(
+            sermonRowStatusBadge(
+                transcriptionStatus: "failed_permanent",
+                summaryStatus: "pending",
+                hasUploaded: true,
+                uploadBlock: AudioUploadFailure.tooLargeBlock
+            )?.0 == "Too large to upload"
+        )
+    }
+
     @Test("an uploaded pending sermon still says Transcribing")
     func uploadedPendingStillTranscribing() {
         let (text, _) = sermonStatusText(
