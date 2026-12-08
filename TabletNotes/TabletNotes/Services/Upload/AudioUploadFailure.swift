@@ -65,6 +65,12 @@ enum AudioUploadFailure: Error, Equatable, LocalizedError {
         block == tooLargeBlock
     }
 
+    /// Automatic *create* (the audio upload) is skipped while blocked.
+    /// A sermon that already has a `remoteId` still pushes metadata/notes/summary.
+    static func shouldSkipAutomaticCreate(block: String?, remoteId: String?) -> Bool {
+        shouldSkipAutomaticUpload(block: block) && (remoteId ?? "").isEmpty
+    }
+
     /// One client log line. No file path (those contain the user id), no
     /// transcript/notes, no analytics event.
     static func logLine(

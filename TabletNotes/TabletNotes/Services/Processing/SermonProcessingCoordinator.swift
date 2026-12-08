@@ -322,6 +322,14 @@ final class SermonProcessingCoordinator {
                     return false
                 }
                 print("[SermonProcessingCoordinator] Re-upload before retry failed: \(error.localizedDescription)")
+                // Non-413: do not dispatch with a nil/stale path (the cloud
+                // object may be the one that already failed). Leave an error
+                // the UI already knows ("Failed"), not "Transcribing…".
+                if let current = try? modelContext.fetch(descriptor).first {
+                    current.transcriptionStatus = "failed"
+                    try? modelContext.save()
+                }
+                return false
             }
         }
 

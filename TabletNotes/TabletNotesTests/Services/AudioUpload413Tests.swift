@@ -57,6 +57,15 @@ struct AudioUpload413Tests {
         #expect(AudioUploadFailure.shouldSkipAutomaticUpload(block: AudioUploadFailure.tooLargeBlock))
         #expect(!AudioUploadFailure.shouldSkipAutomaticUpload(block: nil))
         #expect(!AudioUploadFailure.shouldSkipAutomaticUpload(block: "other"))
+        #expect(AudioUploadFailure.shouldSkipAutomaticCreate(
+            block: AudioUploadFailure.tooLargeBlock,
+            remoteId: nil
+        ))
+        #expect(!AudioUploadFailure.shouldSkipAutomaticCreate(
+            block: AudioUploadFailure.tooLargeBlock,
+            remoteId: "remote-already-up"
+        ))
+        #expect(!AudioUploadFailure.shouldSkipAutomaticCreate(block: nil, remoteId: nil))
     }
 
     @Test func pendingDetailCopyIsWaitingToUploadWhenNotOnTheServer() {
@@ -141,6 +150,79 @@ struct AudioUploadBlockSyncTests {
         let repo = SermonSyncLocalRepository(modelContext: context)
         let needing = try repo.sermonsNeedingSync()
         #expect(needing.map(\.title) == ["Open"])
+    }
+
+    @Test func sermonsNeedingSyncIncludesBlockedSermonThatAlreadyHasARemoteId() throws {
+        let context = try makeContext()
+        let blockedUploaded = Sermon(
+            title: "Blocked uploaded",
+            audioFileName: "blocked-up.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            remoteId: "remote-blocked",
+            needsSync: true,
+            metadataNeedsSync: true,
+            notesNeedSync: true,
+            summaryNeedsSync: true
+        )
+        blockedUploaded.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+        context.insert(blockedUploaded)
+
+        let blockedLocal = Sermon(
+            title: "Blocked local",
+            audioFileName: "blocked-local.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        blockedLocal.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+        context.insert(blockedLocal)
+        try context.save()
+
+        let repo = SermonSyncLocalRepository(modelContext: context)
+        let needing = try repo.sermonsNeedingSync()
+        #expect(needing.map(\.title) == ["Blocked uploaded"])
+    }
+
+    @Test func syncEnginePushesMetadataForBlockedUploadedSermonWithoutAudioCreate() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Edited after 413",
+            audioFileName: "edited.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            remoteId: "remote-edited",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        sermon.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+        context.insert(sermon)
+        try context.save()
+
+        let recorder = SyncServiceMergeTests.CallRecorder()
+        let gateway = SyncServiceMergeTests.SyncRemoteGatewaySpy(
+            recorder: recorder,
+            fetchedRemoteSermonPages: [[]]
+        )
+        let repo = SermonSyncLocalRepository(modelContext: context)
+        let engine = SermonSyncEngine(localRepository: repo, remoteGateway: gateway)
+
+        _ = try await engine.sync(userId: UUID())
+
+        #expect(gateway.createCallCount == 0)
+        #expect(recorder.events.contains("remote.update"))
+        #expect(!recorder.events.contains("remote.create"))
+        let after = try context.fetch(FetchDescriptor<Sermon>())
+        #expect(after.first?.metadataNeedsSync == false)
+        #expect(after.first?.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
+        #expect(after.first?.remoteId == "remote-edited")
     }
 
     /// Drives the real `SermonSyncEngine` catch: a 413 from the existing
@@ -425,5 +507,52 @@ struct FailedPermanentRetryReuploadTests {
         #expect(reuploader.uploaded == [sermon.id])
         #expect(dispatcher.dispatched.isEmpty)
         #expect(sermon.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
+    }
+
+    @Test func retryReuploadNon413ErrorDoesNotDispatchAndSetsFailed() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Network blip",
+            audioFileName: "network-blip.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: SermonStageStatus.failedPermanent.rawValue,
+            remoteId: "remote-blip"
+        )
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        struct TransientUploadError: Error {}
+        let dispatcher = SpyDispatcher()
+        let reuploader = SpyReuploader()
+        reuploader.errorToThrow = TransientUploadError()
+        coordinator.processingDispatcher = dispatcher
+        coordinator.audioReuploader = reuploader
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {}
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let ok = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(!ok)
+        #expect(reuploader.uploaded == [sermon.id])
+        #expect(dispatcher.dispatched.isEmpty)
+        #expect(sermon.transcriptionStatus == "failed")
+        let (label, _) = sermonStatusText(
+            transcriptionStatus: sermon.transcriptionStatus,
+            summaryStatus: sermon.summaryStatus,
+            hasUploaded: true
+        )
+        #expect(label == "Failed")
+        #expect(label != "Transcribing...")
     }
 }

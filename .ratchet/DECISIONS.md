@@ -357,12 +357,24 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 
 ### D-20261208-0745-audio-upload-block-local — HTTP 413 is a local-only upload block, not a stage status
 
-- **Status:** accepted
+- **Status:** superseded by D-20261208-0825-blocked-upload-skips-create-only
 - **Impact:** medium
 - **Date:** 2026-12-08
 - **Decision:** A 413 / payload-too-large refusal on audio upload (TUS create/PATCH or standard PUT) is stored on `Sermon.audioUploadBlock = "too_large"`. That field is local-only and is never pushed. It is not a `SermonStageStatus`. The list and detail views show "Too large to upload" for that block and "Waiting to upload" when `remoteId` is missing; they must not show "Transcribing…" for a sermon whose audio has not reached the server. Automatic sync skips a blocked sermon; explicit Retry clears the block and, for `failed_permanent`, re-uploads the local file first when it exists, then `POST /api/jobs retry:true` with the new `filePath`. AssemblyAI "Transcoding failed" is terminal after one attempt. Head-only moov/moof preflight is not done.
 - **Why:** Ken's device retried `POST /storage/v1/upload/resumable` into 413 on every sync (TAB-147 diagnosis). Stage status is a server-owned contract; 413 never creates a sermon row, so there is nothing for the server to write. Classic m4a stores `moov` at EOF, so a range-GET of the first bytes would false-reject finished files (TAB-124 owns unfinalized-file detection).
 - **Rejected / alternatives:** A new `SermonStageStatus.tooLarge` — would change the shared contract for a condition the server never sees. Raising the Storage upload limit — operator-reserved, out of scope. Head-only moov/moof preflight — unsafe for unfragmented files.
 - **Consequences:** A still-too-large file stays on device until Retry after the limit is raised. `update-sermon` still does not accept `audioFilePath`; Retry passes the new object path on the jobs request. Dead transcoding jobs no longer burn five reaper attempts.
+- **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
+- **Approved by:** agent, directed by Master Chief
+
+### D-20261208-0825-blocked-upload-skips-create-only — A 413 block skips automatic audio create, not metadata sync; non-413 re-upload failure does not dispatch
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-08
+- **Decision:** `audioUploadBlock = too_large` skips only the automatic *create* (audio upload) for a sermon with no `remoteId`. A blocked sermon that already has a `remoteId` is still returned by `sermonsNeedingSync` and is pushed via `updateRemoteSermon` (metadata, notes, summary) — that path does not upload audio. Explicit Retry still clears the block. For `failed_permanent`, Retry re-uploads the local file first when it exists, then `POST /api/jobs retry:true` with the new `filePath`. A 413 on that re-upload sets the block and returns false. A non-413 re-upload error returns false, sets local `transcriptionStatus = failed` (so the UI is "Failed", not "Transcribing…"), and does **not** dispatch with a nil or stale path. Returning nil from the reuploader (no local file) still dispatches without `filePath` so Retry uses the cloud object. 413 logging, local-only `audioUploadBlock`, transcoding-failed after 1 attempt, and skipped moov preflight are unchanged from D-20261208-0745.
+- **Why:** Ternary on `c2c68e5` (PR #113): skipping the whole sermon while blocked dropped title/notes/summary pushes for sermons that already had a cloud row; continuing Retry after a transient re-upload error dispatched with `filePath: nil` against a possibly stale object. Master Chief approved this round.
+- **Rejected / alternatives:** Keep skipping every blocked sermon — loses metadata. Dispatch with nil after a non-413 re-upload error — the cloud object may be the one that already failed. Treating a missing local file as fatal — Retry must still use the cloud copy (existing UI copy).
+- **Consequences:** A 413 on first create still never retries the upload automatically. A later 413 on `failed_permanent` Retry blocks only the audio create; notes and title edits still go out on update. A network blip on Retry does not start a job.
 - **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
 - **Approved by:** agent, directed by Master Chief
