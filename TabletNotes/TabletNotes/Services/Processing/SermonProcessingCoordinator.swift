@@ -288,7 +288,6 @@ final class SermonProcessingCoordinator {
 
         // Explicit Retry may try a previously 413-blocked file again.
         sermon.audioUploadBlock = nil
-        sermon.lastRetryFailed = false
         try? modelContext.save()
 
         let hasRemote = !(sermon.remoteId ?? "").isEmpty
@@ -324,12 +323,8 @@ final class SermonProcessingCoordinator {
                 }
                 print("[SermonProcessingCoordinator] Re-upload before retry failed: \(error.localizedDescription)")
                 // Non-413: do not dispatch with a nil/stale path, and do not
-                // rewrite failed_permanent — the next Retry must still
-                // re-upload. Local-only lastRetryFailed is the error flag.
-                if let current = try? modelContext.fetch(descriptor).first {
-                    current.lastRetryFailed = true
-                    try? modelContext.save()
-                }
+                // rewrite failed_permanent — that status is what makes the
+                // next Retry still re-upload.
                 return false
             }
         }

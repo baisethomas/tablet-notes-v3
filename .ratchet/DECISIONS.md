@@ -381,12 +381,24 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 
 ### D-20261208-0831-failed-permanent-retry-keeps-stage — Non-413 re-upload failure keeps failed_permanent; lastRetryFailed is local-only
 
-- **Status:** accepted
+- **Status:** superseded by D-20261208-0836-failed-permanent-alone-carries-retry
 - **Impact:** medium
 - **Date:** 2026-12-08
 - **Decision:** On a `failed_permanent` Retry, a non-413 re-upload error still returns false and does not dispatch. `transcriptionStatus` stays `failed_permanent`. A local-only `Sermon.lastRetryFailed` flag (never synced, default false, cleared at the start of the next Retry) records the miss so the next Retry still takes the re-upload path. Rewriting the stage to `failed` is forbidden here: it would make `isFailedPermanent` false and the next Retry would dispatch with a nil/stale `filePath`. Waiting/Too large placeholder copy respects `hasLocalAudio` and must not claim the file is saved on this device when it is missing. Create-skip vs metadata-update from D-20261208-0825 is unchanged.
 - **Why:** Ternary ⛔ on `e9c3c5b` (PR #113): setting `transcriptionStatus = failed` after a transient re-upload error made the next Retry skip re-upload. Master Chief approved this round.
 - **Rejected / alternatives:** Keep rewriting to `failed` for a "Failed" list label — that breaks the next re-upload. A synced error field — would change the shared contract.
 - **Consequences:** List/detail stay on the `failed_permanent` copy ("Couldn't process" / "Couldn't Transcribe This Recording") after a network blip. The next Retry still re-uploads.
+- **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
+- **Approved by:** agent, directed by Master Chief
+
+### D-20261208-0836-failed-permanent-alone-carries-retry — Non-413 re-upload failure keeps failed_permanent; no lastRetryFailed flag
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-08
+- **Decision:** On a `failed_permanent` Retry, a non-413 re-upload error returns false and does not dispatch. `transcriptionStatus` stays `failed_permanent`. That stage is the only gate for the next re-upload. There is no `lastRetryFailed` field. Rewriting the stage to `failed` is forbidden here: it would skip re-upload and dispatch with a nil/stale `filePath`. Waiting/Too large copy still respects `hasLocalAudio`. Create-skip vs metadata-update from D-20261208-0825 is unchanged.
+- **Why:** Ternary 💬 on `f2f6eda` (PR #113): `lastRetryFailed` was write-only dead state. The re-upload path is gated by `isFailedPermanent`. Master Chief directed dropping the flag.
+- **Rejected / alternatives:** Keep `lastRetryFailed` as a documented error flag with no reader — misleading. Branch retry routing on that flag — duplicates `failed_permanent`.
+- **Consequences:** A network blip on Retry does not start a job. The next Retry still re-uploads because the stage is still `failed_permanent`.
 - **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
 - **Approved by:** agent, directed by Master Chief

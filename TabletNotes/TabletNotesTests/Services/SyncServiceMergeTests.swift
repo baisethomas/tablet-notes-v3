@@ -110,7 +110,7 @@ struct SyncServiceMergeTests {
     final class SyncRemoteGatewaySpy: SermonSyncRemoteGatewayProtocol {
         private let recorder: CallRecorder
         private var fetchedRemoteSermonPages: [[RemoteSermonData]]
-        private let createResult: Result<String, Error>
+        var createResult: Result<String, Error>
         private(set) var createCallCount = 0
         private(set) var fetchCallCount = 0
         private(set) var deleteCallCount = 0

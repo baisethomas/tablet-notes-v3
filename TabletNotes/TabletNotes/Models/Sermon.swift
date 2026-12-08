@@ -34,12 +34,6 @@ final class Sermon {
     /// Retry clears it. Additive + defaulted: lightweight-migration-safe.
     var audioUploadBlock: String? = nil
 
-    /// Local-only (never synced). Set when a `failed_permanent` Retry's
-    /// re-upload fails with a non-413 error. Does not change
-    /// `transcriptionStatus` and does not skip the next re-upload.
-    /// Retry clears it. Additive + defaulted: lightweight-migration-safe.
-    var lastRetryFailed: Bool = false
-
     // TAB-98: per-scope write epochs. Bumped by every markPendingSync of the
     // scope and by nothing else — unlike updatedAt, which the pull overwrites
     // with remote values, an epoch only moves forward and only for a real

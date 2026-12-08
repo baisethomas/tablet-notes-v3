@@ -571,7 +571,6 @@ struct FailedPermanentRetryReuploadTests {
         #expect(reuploader.uploaded == [sermon.id])
         #expect(dispatcher.dispatched.isEmpty)
         #expect(sermon.transcriptionStatus == SermonStageStatus.failedPermanent.rawValue)
-        #expect(sermon.lastRetryFailed)
         let (label, _) = sermonStatusText(
             transcriptionStatus: sermon.transcriptionStatus,
             summaryStatus: sermon.summaryStatus,
@@ -587,7 +586,70 @@ struct FailedPermanentRetryReuploadTests {
         #expect(reuploader.uploaded == [sermon.id, sermon.id])
         #expect(dispatcher.dispatched.map(\.1) == [true])
         #expect(dispatcher.dispatched.map(\.2) == ["user/retried.m4a"])
-        #expect(!sermon.lastRetryFailed)
+        #expect(sermon.transcriptionStatus == "processing")
+    }
+
+    @Test func retryOnBlockedLocalSermonReattemptsCreateAndReblocksOn413() async throws {
+        let context = try makeContext()
+        let sermon = Sermon(
+            title: "Still blocked",
+            audioFileName: "still-blocked.m4a",
+            date: Date(),
+            serviceType: "Sunday",
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            needsSync: true,
+            metadataNeedsSync: true
+        )
+        sermon.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+        context.insert(sermon)
+        try context.save()
+
+        let coordinator = SermonProcessingCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let dispatcher = SpyDispatcher()
+        let recorder = SyncServiceMergeTests.CallRecorder()
+        let gateway = SyncServiceMergeTests.SyncRemoteGatewaySpy(
+            recorder: recorder,
+            createResult: .failure(AudioUploadFailure.payloadTooLarge(statusCode: 413)),
+            fetchedRemoteSermonPages: [[], []]
+        )
+        let repo = SermonSyncLocalRepository(modelContext: context)
+        let engine = SermonSyncEngine(localRepository: repo, remoteGateway: gateway)
+        let userId = UUID()
+        coordinator.processingDispatcher = dispatcher
+        coordinator.isDurableProcessingEnabled = { true }
+        coordinator.syncRunner = {
+            _ = try? await engine.sync(userId: userId)
+        }
+        let sermonService = SermonService(
+            modelContext: context,
+            recoveryStore: isolated.store,
+            userDefaults: isolated.defaults
+        )
+        coordinator.configure(modelContext: context, sermonService: sermonService)
+
+        let first = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(!first)
+        #expect(dispatcher.dispatched.isEmpty)
+        #expect(sermon.audioUploadBlock == AudioUploadFailure.tooLargeBlock)
+        #expect(sermon.remoteId == nil)
+        #expect(sermon.metadataNeedsSync)
+        #expect(sermon.hasPendingSyncWork)
+        #expect(gateway.createCallCount == 1)
+
+        gateway.createResult = .success("remote-after-limit")
+        let second = await coordinator.retryTranscriptionAwaitingServer(for: sermon.id)
+
+        #expect(second)
+        #expect(gateway.createCallCount == 2)
+        #expect(dispatcher.dispatched.map(\.1) == [false])
+        #expect(dispatcher.dispatched.map(\.2) == [nil])
+        #expect(sermon.remoteId == "remote-after-limit")
+        #expect(sermon.audioUploadBlock == nil)
         #expect(sermon.transcriptionStatus == "processing")
     }
 }
