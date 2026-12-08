@@ -354,3 +354,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** An opted-out 1.0.1 upgrade gets collection disabled both before and after configure. Opted-in users may still emit Firebase automatic events other than screen views. Client-only.
 - **Revisit when:** the owner wants automatic events suppressed while the switch is ON, or TAB-136 privacy details land.
 - **Approved by:** Baise, 2026-12-01
+
+### D-20261208-0745-audio-upload-block-local — HTTP 413 is a local-only upload block, not a stage status
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-08
+- **Decision:** A 413 / payload-too-large refusal on audio upload (TUS create/PATCH or standard PUT) is stored on `Sermon.audioUploadBlock = "too_large"`. That field is local-only and is never pushed. It is not a `SermonStageStatus`. The list and detail views show "Too large to upload" for that block and "Waiting to upload" when `remoteId` is missing; they must not show "Transcribing…" for a sermon whose audio has not reached the server. Automatic sync skips a blocked sermon; explicit Retry clears the block and, for `failed_permanent`, re-uploads the local file first when it exists, then `POST /api/jobs retry:true` with the new `filePath`. AssemblyAI "Transcoding failed" is terminal after one attempt. Head-only moov/moof preflight is not done.
+- **Why:** Ken's device retried `POST /storage/v1/upload/resumable` into 413 on every sync (TAB-147 diagnosis). Stage status is a server-owned contract; 413 never creates a sermon row, so there is nothing for the server to write. Classic m4a stores `moov` at EOF, so a range-GET of the first bytes would false-reject finished files (TAB-124 owns unfinalized-file detection).
+- **Rejected / alternatives:** A new `SermonStageStatus.tooLarge` — would change the shared contract for a condition the server never sees. Raising the Storage upload limit — operator-reserved, out of scope. Head-only moov/moof preflight — unsafe for unfragmented files.
+- **Consequences:** A still-too-large file stays on device until Retry after the limit is raised. `update-sermon` still does not accept `audioFilePath`; Retry passes the new object path on the jobs request. Dead transcoding jobs no longer burn five reaper attempts.
+- **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
+- **Approved by:** agent, directed by Master Chief

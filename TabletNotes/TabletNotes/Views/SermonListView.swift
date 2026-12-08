@@ -101,7 +101,9 @@ struct SermonRowView: View {
 
                     if let badge = sermonRowStatusBadge(
                         transcriptionStatus: sermon.transcriptionStatus,
-                        summaryStatus: sermon.summaryStatus
+                        summaryStatus: sermon.summaryStatus,
+                        hasUploaded: !(sermon.remoteId ?? "").isEmpty,
+                        uploadBlock: sermon.audioUploadBlock
                     ) {
                         Text(badge.0)
                             .font(.system(size: 12, weight: .semibold))

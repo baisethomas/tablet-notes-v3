@@ -168,20 +168,48 @@ final class SermonSyncRemoteGateway: SermonSyncRemoteGatewayProtocol {
         ]
     }
 
-    func createRemoteSermon(data: SermonSyncData) async throws -> RemoteSermonCreateResult {
-        print("[SyncService] Creating remote sermon: \(data.title)")
+    /// Uploads the on-device audio and returns the storage object path.
+    /// Create and Retry share this so a `failed_permanent` Retry can point the
+    /// job at a newly uploaded object (`update-sermon` does not accept `audioFilePath`).
+    func uploadAudioObject(localFile: URL, sermonLocalId: UUID) async throws -> String {
+        let audioFileName = localFile.lastPathComponent
+        let fileSize = try FileManager.default.attributesOfItem(atPath: localFile.path)[.size] as? Int ?? 0
+        let pathType: AudioUploadFailure.PathType = isResumableUploadsEnabled() ? .resumable : .standard
 
-        let audioFileName = data.audioFileURL.lastPathComponent
-        let fileSize = try FileManager.default.attributesOfItem(atPath: data.audioFileURL.path)[.size] as? Int ?? 0
+        do {
+            return try await uploadAudioObjectOnce(
+                localFile: localFile,
+                audioFileName: audioFileName,
+                fileSize: fileSize,
+                sermonLocalId: sermonLocalId,
+                pathType: pathType
+            )
+        } catch {
+            if AudioUploadFailure.isPayloadTooLarge(error) {
+                AudioUploadFailure.logPayloadTooLarge(
+                    statusCode: AudioUploadFailure.httpStatus(from: error) ?? 413,
+                    fileSizeBytes: Int64(fileSize),
+                    sermonLocalId: sermonLocalId,
+                    pathType: pathType
+                )
+            }
+            throw error
+        }
+    }
 
-        let objectPath: String
-
-        if isResumableUploadsEnabled() {
-            print("[SyncService] Resumable upload path taken for sermon \(data.id)")
+    private func uploadAudioObjectOnce(
+        localFile: URL,
+        audioFileName: String,
+        fileSize: Int,
+        sermonLocalId: UUID,
+        pathType: AudioUploadFailure.PathType
+    ) async throws -> String {
+        if pathType == .resumable {
+            print("[SyncService] Resumable upload path taken for sermon \(sermonLocalId)")
             let ownerUserId = try await currentAuthUserId()
             let plan = try await ResumableUploadPathResolver.plan(
-                sermonLocalId: data.id,
-                localFile: data.audioFileURL,
+                sermonLocalId: sermonLocalId,
+                localFile: localFile,
                 fileLength: Int64(fileSize),
                 ownerUserId: ownerUserId,
                 resumeStore: resumeStore,
@@ -190,7 +218,7 @@ final class SermonSyncRemoteGateway: SermonSyncRemoteGatewayProtocol {
                         for: audioFileName,
                         contentType: "audio/m4a",
                         fileSize: fileSize,
-                        sermonLocalId: data.id
+                        sermonLocalId: sermonLocalId
                     )
                     return (minted.path, minted.upsert)
                 },
@@ -202,30 +230,42 @@ final class SermonSyncRemoteGateway: SermonSyncRemoteGatewayProtocol {
                 }
             )
             try await audioUploader.uploadResumable(
-                localFile: data.audioFileURL,
-                sermonLocalId: data.id,
+                localFile: localFile,
+                sermonLocalId: sermonLocalId,
                 objectPath: plan.objectPath,
                 upsert: plan.upsert
             )
-            objectPath = plan.objectPath
-        } else {
-            // Part A: streaming PUT on a foreground session. Passing the
-            // sermon's local id gives this upload a stable object path, so a
-            // retry replaces its own partial rather than orphaning a ~100MB
-            // object nothing reaps (TAB-73).
-            let upload = try await supabaseService.getSignedUploadURL(
-                for: audioFileName,
-                contentType: "audio/m4a",
-                fileSize: fileSize,
-                sermonLocalId: data.id
-            )
-            try await supabaseService.uploadAudioFile(
-                at: data.audioFileURL,
-                to: upload.uploadUrl,
-                upsert: upload.upsert
-            )
-            objectPath = upload.path
+            return plan.objectPath
         }
+
+        // Part A: streaming PUT on a foreground session. Passing the
+        // sermon's local id gives this upload a stable object path, so a
+        // retry replaces its own partial rather than orphaning a ~100MB
+        // object nothing reaps (TAB-73).
+        let upload = try await supabaseService.getSignedUploadURL(
+            for: audioFileName,
+            contentType: "audio/m4a",
+            fileSize: fileSize,
+            sermonLocalId: sermonLocalId
+        )
+        try await supabaseService.uploadAudioFile(
+            at: localFile,
+            to: upload.uploadUrl,
+            upsert: upload.upsert
+        )
+        return upload.path
+    }
+
+    func createRemoteSermon(data: SermonSyncData) async throws -> RemoteSermonCreateResult {
+        print("[SyncService] Creating remote sermon: \(data.title)")
+
+        let audioFileName = data.audioFileURL.lastPathComponent
+        let fileSize = try FileManager.default.attributesOfItem(atPath: data.audioFileURL.path)[.size] as? Int ?? 0
+
+        let objectPath = try await uploadAudioObject(
+            localFile: data.audioFileURL,
+            sermonLocalId: data.id
+        )
 
         let audioFileURL = try supabaseService.client.storage
             .from("sermon-audio")

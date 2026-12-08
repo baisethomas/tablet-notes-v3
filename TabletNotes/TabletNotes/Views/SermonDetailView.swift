@@ -471,6 +471,12 @@ struct SermonDetailView: View {
                             actionTitle: nil,
                             action: nil
                         )
+                    } else if let placeholder = transcriptUploadPlaceholder(for: sermon) {
+                        ProcessingStateView(
+                            title: placeholder.title,
+                            subtitle: placeholder.subtitle,
+                            icon: "arrow.up.circle"
+                        )
                     } else if sermon.transcriptionStatus != "complete" {
                         ProcessingStateView(
                             title: "Waiting for Transcription",
@@ -521,7 +527,14 @@ struct SermonDetailView: View {
 
                 switch sermon.transcriptionStatus {
                 case "processing":
-                    if isProcessingStuck(since: processingAnchor(for: sermon, kind: .transcription)) {
+                    if let placeholder = transcriptUploadPlaceholder(for: sermon) {
+                        SermonErrorStateView(
+                            title: placeholder.title,
+                            subtitle: placeholder.subtitle,
+                            actionTitle: isRetryingTranscription ? "Retrying..." : "Retry",
+                            action: isRetryingTranscription ? nil : { retryTranscription(for: sermon) }
+                        )
+                    } else if isProcessingStuck(since: processingAnchor(for: sermon, kind: .transcription)) {
                         SermonErrorStateView(
                             title: "Transcription Is Taking Too Long",
                             subtitle: "This is taking longer than expected. You can retry now or check back later.",
@@ -537,10 +550,12 @@ struct SermonDetailView: View {
                     }
                 case "failed", "pending":
                     SermonErrorStateView(
-                        title: sermon.transcriptionStatus == "pending" ? "Transcription Pending" : "Transcription Failed",
-                        subtitle: sermon.transcriptionStatus == "pending"
-                            ? "This recording was saved for later processing. Tap retry when you're back online."
-                            : "We couldn't transcribe this sermon. Please check your audio file and try again.",
+                        title: transcriptPlaceholder(for: sermon)?.title
+                            ?? (sermon.transcriptionStatus == "pending" ? "Transcription Pending" : "Transcription Failed"),
+                        subtitle: transcriptPlaceholder(for: sermon)?.subtitle
+                            ?? (sermon.transcriptionStatus == "pending"
+                                ? "This recording was saved for later processing. Tap retry when you're back online."
+                                : "We couldn't transcribe this sermon. Please check your audio file and try again."),
                         actionTitle: isRetryingTranscription ? "Retrying..." : "Retry",
                         action: isRetryingTranscription ? nil : { retryTranscription(for: sermon) }
                     )
@@ -560,8 +575,9 @@ struct SermonDetailView: View {
                     // asks POST /api/jobs with retry:true. Never offered for
                     // no_speech — there is nothing to retry.
                     SermonErrorStateView(
-                        title: "Couldn't Transcribe This Recording",
-                        subtitle: "We tried several times and had to stop. The audio may be incomplete or unreadable. Your recording is still saved — tap Retry if you want us to try again.",
+                        title: transcriptPlaceholder(for: sermon)?.title ?? "Couldn't Transcribe This Recording",
+                        subtitle: transcriptPlaceholder(for: sermon)?.subtitle
+                            ?? "We tried several times and had to stop. The audio may be incomplete or unreadable. Your recording is still saved — tap Retry if you want us to try again.",
                         actionTitle: isRetryingTranscription ? "Retrying..." : "Retry",
                         action: isRetryingTranscription ? nil : { retryTranscription(for: sermon) }
                     )
@@ -941,6 +957,25 @@ struct SermonDetailView: View {
             return TranscriptionRetryService.transcriptionProcessingAnchorDate(for: sermon, job: job)
         }
         return [job?.lastAttemptAt, job?.updatedAt, sermon.date].compactMap { $0 }.max() ?? sermon.date
+    }
+
+    private func transcriptPlaceholder(for sermon: Sermon) -> SermonTranscriptPlaceholder? {
+        sermonTranscriptPlaceholder(
+            transcriptionStatus: sermon.transcriptionStatus,
+            hasUploaded: !(sermon.remoteId ?? "").isEmpty,
+            uploadBlock: sermon.audioUploadBlock,
+            hasLocalAudio: sermon.audioFileExists
+        )
+    }
+
+    private func transcriptUploadPlaceholder(for sermon: Sermon) -> SermonTranscriptPlaceholder? {
+        guard let placeholder = transcriptPlaceholder(for: sermon) else { return nil }
+        switch placeholder.title {
+        case "Too large to upload", "Waiting to upload":
+            return placeholder
+        default:
+            return nil
+        }
     }
 
     private func retryTranscription(for sermon: Sermon) {

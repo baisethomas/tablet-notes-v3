@@ -16,6 +16,43 @@ struct AudioUpload413Tests {
         #expect(!AudioUploadFailure.isPayloadTooLarge(UploadManagerError.createFailed(status: 500)))
     }
 
+    @Test func fourThirteenLogLineIncludesSizeAndLocalId() {
+        let localId = UUID(uuidString: "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")!
+        let line = AudioUploadFailure.logLine(
+            statusCode: 413,
+            fileSizeBytes: 52_428_801,
+            sermonLocalId: localId,
+            pathType: .resumable
+        )
+        #expect(line.contains("status=413"))
+        #expect(line.contains("bytes=52428801"))
+        #expect(line.contains("local_id=\(localId.uuidString)"))
+        #expect(line.contains("path=resumable"))
+        #expect(!line.contains("/"))
+        #expect(!line.lowercased().contains("transcript"))
+        #expect(!line.lowercased().contains("note"))
+    }
+
+    @Test func fourThirteenHandlerRecordsSizeAndLocalId() {
+        let localId = UUID()
+        var captured: [String] = []
+        AudioUploadFailure.logSink = { captured.append($0) }
+        defer { AudioUploadFailure.logSink = nil }
+
+        AudioUploadFailure.logPayloadTooLarge(
+            statusCode: 413,
+            fileSizeBytes: 40_000_000,
+            sermonLocalId: localId,
+            pathType: .standard
+        )
+
+        #expect(captured.count == 1)
+        #expect(captured[0].contains("bytes=40000000"))
+        #expect(captured[0].contains("local_id=\(localId.uuidString)"))
+        #expect(captured[0].contains("path=standard"))
+        #expect(captured[0].contains("status=413"))
+    }
+
     @Test func tooLargeBlockSkipsAutomaticUpload() {
         #expect(AudioUploadFailure.shouldSkipAutomaticUpload(block: AudioUploadFailure.tooLargeBlock))
         #expect(!AudioUploadFailure.shouldSkipAutomaticUpload(block: nil))

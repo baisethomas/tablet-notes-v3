@@ -25,6 +25,7 @@ final class SermonSyncLocalRepository: SermonSyncLocalRepositoryProtocol {
 
     func sermonsNeedingSync() throws -> [Sermon] {
         try modelContext.fetch(FetchDescriptor<Sermon>())
+            .filter { !AudioUploadFailure.shouldSkipAutomaticUpload(block: $0.audioUploadBlock) }
             .filter(\.hasPendingSyncWork)
     }
 

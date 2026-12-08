@@ -712,6 +712,9 @@ final class UploadManager: NSObject, SermonAudioUploading {
         // 201 Created is the usual TUS success; some stacks return 200.
         guard (200...299).contains(http.statusCode),
               let location = TusUploadClient.parseLocation(from: http, endpoint: endpoint) else {
+            if AudioUploadFailure.isPayloadTooLarge(statusCode: http.statusCode) {
+                throw AudioUploadFailure.payloadTooLarge(statusCode: http.statusCode)
+            }
             throw UploadManagerError.createFailed(status: http.statusCode)
         }
         return location
@@ -1056,6 +1059,9 @@ final class UploadManager: NSObject, SermonAudioUploading {
         guard http.statusCode == 204,
               let newOffset = TusUploadClient.parseUploadOffset(from: http),
               TusUploadClient.isValidOffset(newOffset, fileLength: fileLength) else {
+            if AudioUploadFailure.isPayloadTooLarge(statusCode: http.statusCode) {
+                throw AudioUploadFailure.payloadTooLarge(statusCode: http.statusCode)
+            }
             throw UploadManagerError.patchFailed(status: http.statusCode)
         }
         guard newOffset == range.upperBound else {

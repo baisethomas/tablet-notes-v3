@@ -16,10 +16,9 @@ struct SermonTranscriptPlaceholder: Equatable {
     let showsRetry: Bool
 }
 
-/// List/home status label. `hasUploaded` is `remoteId != nil`; `uploadBlock`
-/// is the local-only 413 marker. New parameters default so existing tests of
-/// already-uploaded sermons keep compiling; the TAB-147 tests pass the real
-/// values and fail until the body honours them.
+/// List/home status label. `hasUploaded` is a non-empty `remoteId`; `uploadBlock`
+/// is the local-only 413 marker. Defaults keep existing tests of already-uploaded
+/// sermons compiling without extra arguments.
 @MainActor
 func sermonStatusText(
     transcriptionStatus: String,
@@ -30,11 +29,6 @@ func sermonStatusText(
     // Terminal states first. They fell through to the final `else` before
     // TAB-85, so a recording the pipeline had given up on was listed as a green
     // "Ready" — the row said done, the detail view said pending.
-    //
-    // TAB-147 (red): hasUploaded / uploadBlock are accepted and ignored so the
-    // new tests compile and fail. The green commit reads them first.
-    _ = hasUploaded
-    _ = uploadBlock
     if transcriptionStatus == SermonStageStatus.failedPermanent.rawValue
         || summaryStatus == SermonStageStatus.failedPermanent.rawValue {
         return ("Couldn't process", .red)
@@ -42,6 +36,10 @@ func sermonStatusText(
         return ("No speech detected", .secondary)
     } else if transcriptionStatus == "failed" || summaryStatus == "failed" {
         return ("Failed", .red)
+    } else if AudioUploadFailure.shouldSkipAutomaticUpload(block: uploadBlock) {
+        return ("Too large to upload", .red)
+    } else if !hasUploaded {
+        return ("Waiting to upload", .orange)
     } else if transcriptionStatus == "processing" || summaryStatus == "processing" {
         return ("Processing...", .orange)
     } else if transcriptionStatus == "pending" {
@@ -53,18 +51,27 @@ func sermonStatusText(
     }
 }
 
-/// Detail-view copy for a sermon with no transcript yet. TAB-147 (red): the
-/// new arguments are ignored so tests that expect "Waiting to upload" /
-/// "Too large to upload" fail until the green commit.
+/// Detail-view copy for a sermon with no transcript yet.
 func sermonTranscriptPlaceholder(
     transcriptionStatus: String,
     hasUploaded: Bool = true,
     uploadBlock: String? = nil,
     hasLocalAudio: Bool = true
 ) -> SermonTranscriptPlaceholder? {
-    _ = hasUploaded
-    _ = uploadBlock
-    _ = hasLocalAudio
+    if AudioUploadFailure.shouldSkipAutomaticUpload(block: uploadBlock) {
+        return SermonTranscriptPlaceholder(
+            title: "Too large to upload",
+            subtitle: "This recording is saved on this device but the server refused the upload because the file is too large. It will not retry on its own. Tap Retry after the size limit is raised.",
+            showsRetry: true
+        )
+    }
+    if !hasUploaded {
+        return SermonTranscriptPlaceholder(
+            title: "Waiting to upload",
+            subtitle: "This recording is saved on this device and has not reached the server yet. Tap Retry to upload it.",
+            showsRetry: true
+        )
+    }
     switch transcriptionStatus {
     case "pending":
         return SermonTranscriptPlaceholder(
@@ -79,9 +86,12 @@ func sermonTranscriptPlaceholder(
             showsRetry: true
         )
     case SermonStageStatus.failedPermanent.rawValue:
+        let subtitle = hasLocalAudio
+            ? "We tried several times and had to stop. The audio may be incomplete or unreadable. Your recording is still saved — tap Retry if you want us to try again."
+            : "We tried several times and had to stop. This device doesn't have the recording file, so Retry will use the copy already in the cloud."
         return SermonTranscriptPlaceholder(
             title: "Couldn't Transcribe This Recording",
-            subtitle: "We tried several times and had to stop. The audio may be incomplete or unreadable. Your recording is still saved — tap Retry if you want us to try again.",
+            subtitle: subtitle,
             showsRetry: true
         )
     default:
@@ -123,7 +133,12 @@ struct ContentView: View {
             } else {
                 List {
                     ForEach(sermonService.sermons) { sermon in
-                        let (statusText, statusColor) = sermonStatusText(transcriptionStatus: sermon.transcriptionStatus, summaryStatus: sermon.summaryStatus)
+                        let (statusText, statusColor) = sermonStatusText(
+                            transcriptionStatus: sermon.transcriptionStatus,
+                            summaryStatus: sermon.summaryStatus,
+                            hasUploaded: !(sermon.remoteId ?? "").isEmpty,
+                            uploadBlock: sermon.audioUploadBlock
+                        )
                         HStack {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(sermon.title)

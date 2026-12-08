@@ -35,7 +35,7 @@ final class SermonProcessingCoordinator {
 
     var processingDispatcher: (any ProcessingJobDispatching)?
     /// Re-uploads the on-device audio before a `failed_permanent` Retry
-    /// (TAB-147). Nil in production until the green commit wires a default.
+    /// (TAB-147). Tests inject a spy; production is wired in `MainAppView.onAppear`.
     var audioReuploader: (any SermonAudioReuploading)?
     var processingObserver: ProcessingObserver?
     /// Scripture reminders (TAB-119). Reconciled after every sync pass because
@@ -286,15 +286,56 @@ final class SermonProcessingCoordinator {
         )
         guard let sermon = try? modelContext.fetch(descriptor).first else { return false }
 
+        // Explicit Retry may try a previously 413-blocked file again.
+        sermon.audioUploadBlock = nil
+        try? modelContext.save()
+
+        let hasRemote = !(sermon.remoteId ?? "").isEmpty
+        if !hasRemote {
+            await triggerSync()
+            guard let uploaded = try? modelContext.fetch(descriptor).first,
+                  !(uploaded.remoteId ?? "").isEmpty else {
+                return false
+            }
+            let ok = await durableDispatcher().dispatch(sermonLocalId: sermonId, retry: false)
+            guard ok else { return false }
+            uploaded.transcriptionStatus = "processing"
+            try? modelContext.save()
+            await triggerSync()
+            return true
+        }
+
+        var reuploadPath: String? = nil
+        if let reuploader = durableReuploader() {
+            do {
+                reuploadPath = try await reuploader.reuploadLocalAudio(for: sermonId)
+            } catch {
+                if AudioUploadFailure.isPayloadTooLarge(error) {
+                    if let current = try? modelContext.fetch(descriptor).first {
+                        current.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+                        try? modelContext.save()
+                    }
+                    return false
+                }
+                print("[SermonProcessingCoordinator] Re-upload before retry failed: \(error.localizedDescription)")
+            }
+        }
+
         // Automatic sweeps never pass retry:true. This path is only the button.
-        let ok = await durableDispatcher().dispatch(sermonLocalId: sermonId, retry: true)
+        let ok = await durableDispatcher().dispatch(
+            sermonLocalId: sermonId,
+            retry: true,
+            filePath: reuploadPath
+        )
         guard ok else { return false }
 
         // Optimistic UI only. Do not markPendingSync(metadata:) for the stage
         // flip — a client push of processing over failed_permanent is refused,
         // and the server already cleared it. Pull / Realtime brings the truth.
-        sermon.transcriptionStatus = "processing"
-        try? modelContext.save()
+        if let current = try? modelContext.fetch(descriptor).first {
+            current.transcriptionStatus = "processing"
+            try? modelContext.save()
+        }
         await triggerSync()
         return true
     }
@@ -460,6 +501,10 @@ final class SermonProcessingCoordinator {
         let created = ProcessingJobDispatcher.shared
         processingDispatcher = created
         return created
+    }
+
+    private func durableReuploader() -> (any SermonAudioReuploading)? {
+        audioReuploader
     }
 
     func enqueueTranscription(for sermonId: UUID) {
