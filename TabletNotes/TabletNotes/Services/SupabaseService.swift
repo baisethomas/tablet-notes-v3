@@ -221,7 +221,13 @@ class SupabaseService: SupabaseServiceProtocol {
 
             let (_, response) = try await session.upload(for: request, fromFile: localUrl)
 
-            guard let httpResponse = response as? HTTPURLResponse, (200...299).contains(httpResponse.statusCode) else {
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw URLError(.badServerResponse)
+            }
+            if AudioUploadFailure.isPayloadTooLarge(statusCode: httpResponse.statusCode) {
+                throw AudioUploadFailure.payloadTooLarge(statusCode: httpResponse.statusCode)
+            }
+            guard (200...299).contains(httpResponse.statusCode) else {
                 throw URLError(.badServerResponse)
             }
         }

@@ -65,7 +65,12 @@ struct EmptyStateView: View {
 /// means — an unknown combination shows its (visible, odd) label rather
 /// than vanishing.
 @MainActor
-func sermonRowStatusBadge(transcriptionStatus: String, summaryStatus: String) -> (String, Color)? {
+func sermonRowStatusBadge(
+    transcriptionStatus: String,
+    summaryStatus: String,
+    hasUploaded: Bool = true,
+    uploadBlock: String? = nil
+) -> (String, Color)? {
     if transcriptionStatus == SermonStageStatus.complete.rawValue
         && (summaryStatus == SermonStageStatus.complete.rawValue
             || summaryStatus == SermonStageStatus.tooShort.rawValue) {
@@ -73,7 +78,9 @@ func sermonRowStatusBadge(transcriptionStatus: String, summaryStatus: String) ->
     }
     return sermonStatusText(
         transcriptionStatus: transcriptionStatus,
-        summaryStatus: summaryStatus
+        summaryStatus: summaryStatus,
+        hasUploaded: hasUploaded,
+        uploadBlock: uploadBlock
     )
 }
 
@@ -94,7 +101,9 @@ struct SermonRowView: View {
 
                     if let badge = sermonRowStatusBadge(
                         transcriptionStatus: sermon.transcriptionStatus,
-                        summaryStatus: sermon.summaryStatus
+                        summaryStatus: sermon.summaryStatus,
+                        hasUploaded: !(sermon.remoteId ?? "").isEmpty,
+                        uploadBlock: sermon.audioUploadBlock
                     ) {
                         Text(badge.0)
                             .font(.system(size: 12, weight: .semibold))

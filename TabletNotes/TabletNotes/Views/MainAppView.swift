@@ -306,6 +306,9 @@ struct MainAppView: View {
                     syncService: syncService
                 )
                 processingCoordinator.scriptureReminderScheduler = scriptureReminderScheduler
+                if processingCoordinator.audioReuploader == nil {
+                    processingCoordinator.audioReuploader = SermonAudioReuploader(modelContext: modelContext)
+                }
 
                 checkTrialStatus()
                 openSermonFromReminderTapIfPending()

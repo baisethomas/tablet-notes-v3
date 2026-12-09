@@ -146,10 +146,10 @@ struct DurableProcessingWiringTests {
     // MARK: - Coordinator gating
 
     final class SpyDispatcher: ProcessingJobDispatching {
-        var dispatched: [(UUID, Bool)] = []
+        var dispatched: [(UUID, Bool, String?)] = []
 
-        func dispatch(sermonLocalId: UUID, retry: Bool) async -> Bool {
-            dispatched.append((sermonLocalId, retry))
+        func dispatch(sermonLocalId: UUID, retry: Bool, filePath: String?) async -> Bool {
+            dispatched.append((sermonLocalId, retry, filePath))
             return true
         }
     }
