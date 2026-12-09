@@ -70,6 +70,15 @@ test('planFailure accepts a string or an Error', () => {
   assert.equal(planFailure({ attempts: 0 }, {}).last_error, 'unknown error');
 });
 
+test('AssemblyAI transcoding failure is dead after one attempt (TAB-147)', () => {
+  const message = 'Transcoding failed. File type audio/x-m4a (ISO Media, Apple iTunes ALAC/AAC-LC (.M4A) Audio) may be unsupported';
+  const plan = planFailure({ attempts: 0, max_attempts: 5 }, message);
+  assert.equal(plan.status, JOB_STATUS.DEAD);
+  assert.equal(plan.attempts, 1);
+  assert.equal(plan.next_attempt_at, null);
+  assert.match(plan.last_error, /Transcoding failed/);
+});
+
 // --- staleness ---
 
 test('a job submitted long ago with no terminal webhook is stale', () => {

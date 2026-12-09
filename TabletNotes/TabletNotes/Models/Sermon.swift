@@ -29,6 +29,11 @@ final class Sermon {
     var transcriptNeedsSync: Bool = false
     var summaryNeedsSync: Bool = false
 
+    /// Local-only (never synced). Set to `AudioUploadFailure.tooLargeBlock`
+    /// after HTTP 413 so automatic sync does not retry the same refusal.
+    /// Retry clears it. Additive + defaulted: lightweight-migration-safe.
+    var audioUploadBlock: String? = nil
+
     // TAB-98: per-scope write epochs. Bumped by every markPendingSync of the
     // scope and by nothing else — unlike updatedAt, which the pull overwrites
     // with remote values, an epoch only moves forward and only for a real

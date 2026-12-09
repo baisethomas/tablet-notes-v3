@@ -78,12 +78,16 @@ function isStale(job, { now = Date.now(), staleAfterMs = 2 * 60 * 60 * 1000 } = 
  * give up permanently ('dead' — a terminal state the client surfaces, never a
  * silent stall).
  */
+function isTerminalProviderError(message) {
+  return /transcoding failed/i.test(String(message || ''));
+}
+
 function planFailure(job, error, { now = Date.now() } = {}) {
   const attempts = (Number(job?.attempts) || 0) + 1;
   const maxAttempts = Number(job?.max_attempts) || DEFAULT_MAX_ATTEMPTS;
   const message = typeof error === 'string' ? error : (error?.message || 'unknown error');
 
-  if (attempts >= maxAttempts) {
+  if (attempts >= maxAttempts || isTerminalProviderError(message)) {
     return {
       status: JOB_STATUS.DEAD,
       attempts,

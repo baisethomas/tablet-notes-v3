@@ -125,6 +125,67 @@ struct SermonStatusTextTests {
         #expect(sermonStatusText(transcriptionStatus: "pending", summaryStatus: "pending").0 == "Transcribing...")
         #expect(sermonStatusText(transcriptionStatus: "complete", summaryStatus: "pending").0 == "Processing...")
     }
+
+    @Test("a recording that has not uploaded is never Transcribing")
+    func pendingWithoutUploadIsWaitingToUpload() {
+        // TAB-147: device-only pending used to read "Transcribing…" forever
+        // because the list only looked at transcriptionStatus.
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false
+        )
+        #expect(text == "Waiting to upload")
+        #expect(color == .orange)
+        #expect(text != "Transcribing...")
+    }
+
+    @Test("HTTP 413 is a distinct Too large to upload list state")
+    func payloadTooLargeIsLabeled() {
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )
+        #expect(text == "Too large to upload")
+        #expect(color == .red)
+    }
+
+    @Test("a failed_permanent sermon with a 413 block shows Too large to upload in the list")
+    func blockedFailedPermanentShowsTooLargeInList() {
+        // TAB-147 send-back: sermonStatusText used to check failed_permanent
+        // before the upload block, so a Retry that re-blocked on 413 listed
+        // "Couldn't process" while the detail tab said "Too large to upload".
+        // ContentView and SermonListView both read this helper.
+        let (text, color) = sermonStatusText(
+            transcriptionStatus: "failed_permanent",
+            summaryStatus: "pending",
+            hasUploaded: true,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )
+        #expect(text == "Too large to upload")
+        #expect(color == .red)
+        #expect(text != "Couldn't process")
+        #expect(
+            sermonRowStatusBadge(
+                transcriptionStatus: "failed_permanent",
+                summaryStatus: "pending",
+                hasUploaded: true,
+                uploadBlock: AudioUploadFailure.tooLargeBlock
+            )?.0 == "Too large to upload"
+        )
+    }
+
+    @Test("an uploaded pending sermon still says Transcribing")
+    func uploadedPendingStillTranscribing() {
+        let (text, _) = sermonStatusText(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: true
+        )
+        #expect(text == "Transcribing...")
+    }
 }
 
 // TAB-54: unprocessed/failed recordings must be visibly annotated in the
@@ -141,6 +202,17 @@ struct SermonRowStatusBadgeTests {
     @Test("in-flight and failed recordings are labeled")
     func nonTerminalAndFailedRowsGetBadges() {
         #expect(sermonRowStatusBadge(transcriptionStatus: "pending", summaryStatus: "pending")?.0 == "Transcribing...")
+        #expect(sermonRowStatusBadge(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false
+        )?.0 == "Waiting to upload")
+        #expect(sermonRowStatusBadge(
+            transcriptionStatus: "pending",
+            summaryStatus: "pending",
+            hasUploaded: false,
+            uploadBlock: AudioUploadFailure.tooLargeBlock
+        )?.0 == "Too large to upload")
         #expect(sermonRowStatusBadge(transcriptionStatus: "processing", summaryStatus: "pending")?.0 == "Processing...")
         #expect(sermonRowStatusBadge(transcriptionStatus: "complete", summaryStatus: "pending")?.0 == "Processing...")
         #expect(sermonRowStatusBadge(transcriptionStatus: "failed", summaryStatus: "pending")?.0 == "Failed")

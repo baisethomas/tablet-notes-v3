@@ -224,6 +224,13 @@ final class SermonSyncEngine {
                 scopes: syncData.scopes,
                 pushedSnapshotEpochs: syncData.epochs
             )
+        } catch {
+            guard AudioUploadFailure.isPayloadTooLarge(error) else { throw error }
+            print("[SyncService] Audio upload refused (413) for \(sermonId); skipping automatic retry")
+            if let current = try localRepository.refreshSermon(id: sermonId) {
+                current.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+                try localRepository.save()
+            }
         }
     }
 

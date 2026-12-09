@@ -34,6 +34,9 @@ final class SermonProcessingCoordinator {
     }
 
     var processingDispatcher: (any ProcessingJobDispatching)?
+    /// Re-uploads the on-device audio before a `failed_permanent` Retry
+    /// (TAB-147). Tests inject a spy; production is wired in `MainAppView.onAppear`.
+    var audioReuploader: (any SermonAudioReuploading)?
     var processingObserver: ProcessingObserver?
     /// Scripture reminders (TAB-119). Reconciled after every sync pass because
     /// every lifecycle hook (launch, foreground, auth, network, maintenance)
@@ -283,15 +286,64 @@ final class SermonProcessingCoordinator {
         )
         guard let sermon = try? modelContext.fetch(descriptor).first else { return false }
 
+        // Explicit Retry may try a previously 413-blocked file again.
+        sermon.audioUploadBlock = nil
+        try? modelContext.save()
+
+        let hasRemote = !(sermon.remoteId ?? "").isEmpty
+        if !hasRemote {
+            await triggerSync()
+            guard let uploaded = try? modelContext.fetch(descriptor).first,
+                  !(uploaded.remoteId ?? "").isEmpty else {
+                return false
+            }
+            let ok = await durableDispatcher().dispatch(sermonLocalId: sermonId, retry: false)
+            guard ok else { return false }
+            uploaded.transcriptionStatus = "processing"
+            try? modelContext.save()
+            await triggerSync()
+            return true
+        }
+
+        // Re-upload only for failed_permanent (TAB-147 / D-20261208-0745).
+        // A pending/failed sermon already has a cloud object; Retry must not
+        // PUT it again (a grown local file would 413 and abort a valid retry).
+        var reuploadPath: String? = nil
+        let isFailedPermanent = sermon.transcriptionStatus == SermonStageStatus.failedPermanent.rawValue
+        if isFailedPermanent, let reuploader = durableReuploader() {
+            do {
+                reuploadPath = try await reuploader.reuploadLocalAudio(for: sermonId)
+            } catch {
+                if AudioUploadFailure.isPayloadTooLarge(error) {
+                    if let current = try? modelContext.fetch(descriptor).first {
+                        current.audioUploadBlock = AudioUploadFailure.tooLargeBlock
+                        try? modelContext.save()
+                    }
+                    return false
+                }
+                print("[SermonProcessingCoordinator] Re-upload before retry failed: \(error.localizedDescription)")
+                // Non-413: do not dispatch with a nil/stale path, and do not
+                // rewrite failed_permanent — that status is what makes the
+                // next Retry still re-upload.
+                return false
+            }
+        }
+
         // Automatic sweeps never pass retry:true. This path is only the button.
-        let ok = await durableDispatcher().dispatch(sermonLocalId: sermonId, retry: true)
+        let ok = await durableDispatcher().dispatch(
+            sermonLocalId: sermonId,
+            retry: true,
+            filePath: reuploadPath
+        )
         guard ok else { return false }
 
         // Optimistic UI only. Do not markPendingSync(metadata:) for the stage
         // flip — a client push of processing over failed_permanent is refused,
         // and the server already cleared it. Pull / Realtime brings the truth.
-        sermon.transcriptionStatus = "processing"
-        try? modelContext.save()
+        if let current = try? modelContext.fetch(descriptor).first {
+            current.transcriptionStatus = "processing"
+            try? modelContext.save()
+        }
         await triggerSync()
         return true
     }
@@ -459,6 +511,10 @@ final class SermonProcessingCoordinator {
         return created
     }
 
+    private func durableReuploader() -> (any SermonAudioReuploading)? {
+        audioReuploader
+    }
+
     func enqueueTranscription(for sermonId: UUID) {
         TranscriptionRetryService.shared.enqueueTranscription(for: sermonId)
     }
@@ -503,6 +559,7 @@ final class SermonProcessingCoordinator {
         syncRunner = nil
         processingDispatcher = nil
         processingObserver = nil
+        audioReuploader = nil
         isDurableProcessingEnabled = { FeatureFlags.shared.durableProcessingPipeline }
     }
 }
