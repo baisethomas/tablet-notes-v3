@@ -14,7 +14,7 @@ TabletNotes is live on the App Store (1.0 since 2026-09-11; 1.0.1 with the recor
 
 ## Current phase
 
-Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. No release in preparation. The Ratchet harness is on `main` (TAB-116).
+Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. Preparing 1.0.2 (TAB-136): the upgrade from 1.0.1 over an existing store passed on a simulator (2026-12-15); device checks, archive and submission are pending the owner. The Ratchet harness is on `main` (TAB-116).
 
 ## Completed
 
@@ -56,7 +56,7 @@ Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. 
 3. Backlog, roughly in order: TAB-103 step 2 (retire the legacy processing path once the durable pipeline has soaked), TAB-33, then TAB-102/104/105 (low).
 4. The redesign is the next large piece of work. It is planned in the Linear project "Tablet Notes redesign", one issue per release: TAB-128 (1.0.2 foundations), TAB-129 (1.1, the daily page as home and the new visual system), TAB-130 (1.2), TAB-131 (1.3), TAB-132 (1.4), plus TAB-133 (usage events) and TAB-136 (ship 1.0.2). TAB-127 is the plan review. TAB-134 and TAB-137 were canceled; do not revive them. All are Backlog; nothing is started in code. Read the issue and the project's documents before planning, the scope was re-cut with the owner on 2026-11-23. Visual direction "D" with a gold accent was chosen from a throwaway prototype (verdict on TAB-128). The prototype lives untracked at `prototypes/redesign-2026-11/` as the visual reference for release 1.1; never commit it (it holds sermon transcript excerpts) and delete it once 1.1 is built.
 5. TAB-120 follow-up: the owner runs the live-model 20/20: `cd tablet-notes-api && OPENAI_API_KEY=... node scripts/dry-run-summarize-headings.js --transcript /path/to/real-transcript.txt --runs 20`. Headings: Main Scripture Text, Brief Summary, Key Points, Memorable Elements, Scripture References. No prod writes. Do not commit the transcript.
-6. TAB-144 follow-up: device check still owed (force live captions to fail mid-recording, tap Retry, confirm the recording keeps running and no sermon appears until stop). Not checked: whether the "Recording was interrupted" notice can show with Retry pointing at the previous recording's file (`audioFileURLPublisher` is never reset); it is written up in TAB-144 as out of scope. Items 1 to 3 below are TAB-40's and are stale now that it has merged.
+6. TAB-144 follow-up: device check still owed (force live captions to fail mid-recording; confirm only the neutral notice shows, with no Retry since TAB-145, the recording keeps running and no sermon appears until stop). Not checked: whether the "Recording was interrupted" notice can show with Retry pointing at the previous recording's file (`audioFileURLPublisher` is never reset); it is written up in TAB-144 as out of scope. Items 1 to 3 below are TAB-40's and are stale now that it has merged.
 7. TAB-145 follow-up: device check still owed: an unpaid account sees the Premium placeholder and no banner; with the network off at start a paid account sees the neutral notice.
 8. TAB-133 follow-up: App Store Connect privacy details remain operator-reserved.
 
