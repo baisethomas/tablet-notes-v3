@@ -115,3 +115,12 @@ test('summarize.js keeps the first summary when the heading retry throws 5xx', (
   assert.equal(report.success, true);
   assert.match(report.summary, /warm conversation/);
 });
+
+// TAB-154: shipped app versions print "##" as typed.
+test('summarize.js returns bold headings when the model writes hash headings', () => {
+  const report = runHandler('hash-headings');
+  assert.equal(report.title, 'Hope That Holds');
+  assert.doesNotMatch(report.summary, /#/);
+  assert.match(report.summary, /^\*\*Key Points\*\*$/m);
+  assert.match(report.summary, /^- Romans 8:28$/m);
+});
