@@ -17,7 +17,7 @@ Tablet Notes ("we," "our," or "us") is committed to protecting your privacy. Thi
 ### Automatically Collected Information
 - **Usage Data**: App usage patterns, feature usage, and performance metrics
 - **Device Information**: Device type, operating system version, app version
-- **Technical Data**: Crash reports, error logs (anonymized)
+- **Technical Data**: Crash reports and error logs, linked to your account ID so we can investigate problems
 
 ### Information from Third-Party Services
 - **Transcription Data**: Audio transcriptions processed by AssemblyAI

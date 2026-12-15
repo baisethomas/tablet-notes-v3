@@ -914,7 +914,7 @@ struct PrivacyPolicyView: View {
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                         
-                        Text("Last Updated: December 21, 2025")
+                        Text("Last Updated: December 15, 2026")
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
@@ -946,7 +946,7 @@ struct PrivacyPolicyView: View {
                             bullets: [
                                 "Usage Data: App usage patterns, feature usage, and performance metrics",
                                 "Device Information: Device type, operating system version, app version",
-                                "Technical Data: Crash reports, error logs (anonymized)"
+                                "Technical Data: Crash reports and error logs, linked to your account ID so we can investigate problems"
                             ]
                         )
                         
