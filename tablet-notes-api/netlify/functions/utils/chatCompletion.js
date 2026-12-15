@@ -17,10 +17,17 @@
 
 const modelsRejectingTemperature = new Set();
 
+// OpenAI's wording for a rejected parameter: "Unsupported parameter:
+// 'temperature' ..." or "Unsupported value: 'temperature' does not support
+// ...". A 400 that only mentions the word must not match (TAB-153): a match
+// drops temperature for this model until the instance is recycled.
+const TEMPERATURE_REJECTED = /Unsupported (?:parameter|value):\s*['"`]?temperature\b/i;
+
 function isUnsupportedTemperature(err) {
   if (!err || err.status !== 400) return false;
   if (err.param === 'temperature') return true;
-  return /temperature/i.test(String(err.message || ''));
+  if (err.param) return false;
+  return TEMPERATURE_REJECTED.test(String(err.message || ''));
 }
 
 async function createChatCompletion(openai, request, options) {

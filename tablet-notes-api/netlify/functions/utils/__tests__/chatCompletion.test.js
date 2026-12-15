@@ -134,7 +134,31 @@ test('a request with no temperature is sent as-is and a temperature error is not
   assert.equal(openai.calls.length, 1);
 });
 
-test('isUnsupportedTemperature only matches a 400 that names temperature', () => {
+test('a 400 that mentions temperature for another reason is not retried and not remembered (TAB-153)', async () => {
+  const err = apiError(400, 'Invalid request: the temperature sensor reading in your message could not be parsed.');
+  let fail = true;
+  const openai = fakeOpenAI(() => {
+    if (fail) throw err;
+    return { ok: true };
+  });
+  const request = { model: 'gpt-6-luna', messages: [], maxOutputTokens: 5000, temperature: 0.3 };
+
+  await assert.rejects(createChatCompletion(openai, request), (thrown) => thrown === err);
+  assert.equal(openai.calls.length, 1);
+
+  // The model must not have been marked: the next call still sends temperature.
+  fail = false;
+  await createChatCompletion(openai, request);
+  assert.equal(openai.calls[1].body.temperature, 0.3);
+});
+
+test('isUnsupportedTemperature only matches a 400 that rejects the temperature parameter', () => {
+  assert.equal(isUnsupportedTemperature(apiError(400, "Unsupported value: 'temperature' does not support 0.7 with this model. Only the default (1) value is supported.")), true);
+  assert.equal(isUnsupportedTemperature(apiError(400, "Unsupported parameter: 'temperature' is not supported with this model.")), true);
+  assert.equal(isUnsupportedTemperature(apiError(400, 'temperature must be between 0 and 2')), false);
+  assert.equal(isUnsupportedTemperature(apiError(400, "Unsupported parameter: 'max_tokens' is not supported. See the temperature docs.")), false);
+  assert.equal(isUnsupportedTemperature(apiError(400, 'no message match', 'max_tokens')), false);
+
   assert.equal(isUnsupportedTemperature(apiError(400, 'bad', 'temperature')), true);
   assert.equal(isUnsupportedTemperature(apiError(400, "Unsupported value: 'temperature' does not support 0.2")), true);
   assert.equal(isUnsupportedTemperature(apiError(400, "Unsupported parameter: 'max_tokens'")), false);
