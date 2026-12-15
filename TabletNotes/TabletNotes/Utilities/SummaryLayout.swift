@@ -36,7 +36,8 @@ struct SummaryLayout: Equatable {
             // Under a "##" heading, "###" is a sub-heading even when its name
             // is also a section name ("### Key Quotes" in Memorable Elements).
             let hashLevel = Self.hashLevel(of: line)
-            let isSubheading = hashLevel > 2 && hasTopLevelHash
+            let isSubheading = (hashLevel > 2 && hasTopLevelHash)
+                || Self.isPartOfMemorableElements(line, openTitle: title)
             if (1...2).contains(hashLevel) { hasTopLevelHash = true }
 
             if !isSubheading, let heading = Self.sectionHeading(in: line) {
@@ -77,6 +78,18 @@ struct SummaryLayout: Equatable {
         return (plainHeading(String(line[..<end.lowerBound])), remainder)
     }
 
+    /// "Key Quotes", "Impact Statements" and the like are parts of Memorable
+    /// Elements when that section is open, and sections of their own otherwise.
+    private static func isPartOfMemorableElements(_ line: String, openTitle: String?) -> Bool {
+        guard let openTitle, isMemorableElements(openTitle),
+              case .section(.memorableElements, _)? = SummaryDocument.heading(in: line) else { return false }
+        return !isMemorableElements(plainHeading(line))
+    }
+
+    private static func isMemorableElements(_ title: String) -> Bool {
+        title.lowercased().hasPrefix("memorable elements")
+    }
+
     /// 2 for "## Heading", 0 for a line that is not a hash heading ("#23").
     private static func hashLevel(of line: String) -> Int {
         let level = line.prefix { $0 == "#" }.count
@@ -89,7 +102,7 @@ struct SummaryLayout: Equatable {
 
     // MARK: - Content lines
 
-    private static let bulletMarkers = ["- ", "* ", "+ ", "• "]
+    static let bulletMarkers = ["- ", "* ", "+ ", "• "]
 
     private static func displayLine(_ rawLine: String) -> String {
         let line = rawLine.trimmingCharacters(in: .whitespaces)

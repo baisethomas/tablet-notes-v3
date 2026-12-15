@@ -162,8 +162,16 @@ final class Sermon {
     }
 
     static func makeSummaryPreview(from text: String) -> String {
-        // Drops heading marks ("##" standing alone) and bold marks. "#23" stays.
+        // Drops bullets, heading marks ("##" standing alone) and bold marks.
+        // "#23" and a dash inside a line stay.
         let collapsedWhitespace = text
+            .components(separatedBy: .newlines)
+            .map { rawLine -> String in
+                let line = rawLine.trimmingCharacters(in: .whitespaces)
+                guard let marker = SummaryLayout.bulletMarkers.first(where: line.hasPrefix) else { return line }
+                return String(line.dropFirst(marker.count))
+            }
+            .joined(separator: " ")
             .replacingOccurrences(of: "**", with: "")
             .split(whereSeparator: \.isWhitespace)
             .filter { word in !word.allSatisfy { $0 == "#" } }

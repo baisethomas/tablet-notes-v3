@@ -72,6 +72,25 @@ struct SummaryLayoutTests {
         #expect(flat.map(\.title) == ["Key Points", "Scripture References"])
     }
 
+    // The server turns "### Key Quotes" into "**Key Quotes**".
+    @Test func partsOfMemorableElementsStayInsideIt() {
+        let sections = SummaryLayout(parsing: """
+        **Memorable Elements (Comprehensive)**
+        **Key Quotes**
+        - Hope holds
+        **Impact Statements:** Love acts.
+        **Scripture References**
+        - Romans 8:28
+        """).sections
+        #expect(sections.map(\.title) == ["Memorable Elements (Comprehensive)", "Scripture References"])
+        #expect(sections.first?.lines == ["Key Quotes", "• Hope holds", "Impact Statements: Love acts."])
+    }
+
+    @Test func partsOfMemorableElementsAreSectionsWithoutIt() {
+        let sections = SummaryLayout(parsing: "**Key Quotes**\nA\n**Impact Statements**\nB").sections
+        #expect(sections.map(\.title) == ["Key Quotes", "Impact Statements"])
+    }
+
     // The old parser dropped everything before the first heading, which is the
     // whole summary when the model wrote prose with a bold phrase in it.
     @Test func proseWithoutHeadingsIsKept() {
@@ -103,6 +122,7 @@ struct SummaryLayoutTests {
     @Test func listPreviewHasNoMarkdown() {
         let preview = Sermon.makeSummaryPreview(from: "## Brief Summary\nHope **holds**.\n### Psalm #23")
         #expect(preview == "Brief Summary Hope holds. Psalm #23")
+        #expect(Sermon.makeSummaryPreview(from: "## Key Points\n- Hope - real hope\n  * Trust") == "Key Points Hope - real hope Trust")
         // Previews already saved were flattened with the marks still in them.
         #expect(Sermon.makeSummaryPreview(from: "## Brief Summary Hope ## Key Points") == "Brief Summary Hope Key Points")
     }
