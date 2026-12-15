@@ -52,6 +52,11 @@ function MockOpenAI() {
             err.name = 'APIUserAbortError';
             throw err;
           }
+          if (mode === 'provider-retry' && openaiCalls.length === 2) {
+            const err = new Error('provider unavailable');
+            err.name = 'APIError';
+            throw err;
+          }
           if (mode === 'provider-error') {
             const err = new Error('provider unavailable');
             err.name = 'APIError';
@@ -196,12 +201,12 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
   const abortSecond = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
   const providerError = report.statusCode === 500 && report.callCount === 1 && report.errorMessage === 'provider unavailable';
   const wallRetry = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
-  const retryKeptFirst = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
+  const retryKeptFirst = wallRetry;
   const ok = mode === 'abort-first' ? abortFirst
     : mode === 'abort-second' ? abortSecond
     : mode === 'provider-error' ? providerError
     : mode === 'wall-retry' ? wallRetry
-    : mode === 'retry-429' || mode === 'retry-5xx' ? retryKeptFirst
+    : mode === 'provider-retry' || mode === 'retry-429' || mode === 'retry-5xx' ? retryKeptFirst
     : happy;
   process.exit(ok ? 0 : 1);
 })().catch((err) => {

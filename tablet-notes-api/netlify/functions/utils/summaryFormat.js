@@ -192,8 +192,16 @@ async function completeWithHeadingRetry({ generate, allowRetry }) {
     const second = await generate(2);
     return { content: second, retried: true, missing };
   } catch (err) {
-    const reason = err && err.summaryBudgetExhausted ? 'aborted' : 'error';
-    return { content: first, retried: false, missing, retrySkipped: reason };
+    // A retry that does not finish must not discard the summary already in
+    // hand. Deadline aborts are marked separately from a provider failure,
+    // which the circuit breaker has already counted.
+    return {
+      content: first,
+      retried: false,
+      missing,
+      retrySkipped: err && err.summaryBudgetExhausted ? 'aborted' : 'failed',
+      retryError: err
+    };
   }
 }
 

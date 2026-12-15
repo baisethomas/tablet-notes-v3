@@ -415,14 +415,26 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Revisit when:** a later run shows p95 over 45s, any generation over 55s, or chat output past the 500/1000 caps.
 - **Approved by:** agent, within the TAB-149 brief Baise approved on 2026-12-13
 
-### D-20261215-0140-heading-retry-keeps-first-on-error — A heading retry that throws keeps the first summary
+### D-20261215-0135-failed-heading-retry-keeps-first — A heading retry that throws keeps the first summary
 
 - **Status:** accepted
-- **Impact:** medium
+- **Impact:** low
 - **Date:** 2026-12-15
-- **Decision:** If the TAB-120 heading retry fails after a completed first generation, `/api/summarize` returns that first summary (200), not a 429/5xx/500. `completeWithHeadingRetry` records `retrySkipped: 'error'` for a provider throw and still records `aborted` for a deadline. A failure on the first generation is unchanged (no summary to keep). The circuit breaker still counts the retry's provider error.
-- **Why:** Ternary on `f330c86` (PR #115) flagged the path; the Verifier marked it NOT VERIFIED. A 429 or 5xx on the rewrite was discarding a summary the user already had, the same loss the deadline path was already forbidden from causing.
-- **Rejected / alternatives:** Returning 500 on retry-provider-error (Ternary's suggested assertion) — throws away a finished first summary. Catching only 429/5xx and rethrowing other retry errors — same user-visible loss for a network blip. Changing the model, the 5000-token cap, or the 55s/25s budget — out of scope for this send-back.
-- **Consequences:** A heading-miss summary can be stored without the rewrite when OpenAI rate-limits or 5xxs the second call. The first-call error path still fails the request.
+- **Decision:** If the TAB-120 heading retry throws for any reason, `summarize` returns the first summary. A deadline abort is `retrySkipped: aborted`. Any other error is `retrySkipped: failed`. The circuit breaker still counts a non-abort failure. This supplements D-20261215-0015. The 25s floor and the 55s wall are unchanged.
+- **Why:** Ternary on PR #115: a provider error on the second call was discarding a finished first summary and returning 500. The deadline path already kept that summary.
+- **Rejected / alternatives:** Rethrow and return 500 — drops a summary the user can read. Count the deadline abort as a breaker failure — a slow call would open the breaker.
+- **Consequences:** A retry that fails does not replace a heading-incomplete first summary with an error. The log line records the reason and the error message.
+- **Revisit when:** summaries that miss headings need a later re-run instead of being stored.
+- **Approved by:** agent, within the TAB-149 timeout work
+
+### D-20261215-0140-heading-retry-keeps-first-on-429-5xx — Heading-retry 429 and 5xx are covered as keep-first paths
+
+- **Status:** accepted
+- **Impact:** low
+- **Date:** 2026-12-15
+- **Decision:** The keep-first behavior in D-20261215-0135 is proven for a 429 and a 5xx on the heading retry, not only a generic provider throw. Handler tests `retry-429` and `retry-5xx` assert 200 and the first summary. The model, 5000-token cap, and 55s/25s budget are unchanged.
+- **Why:** The Verifier send-back on PR #115 required those two status classes, not only a generic APIError.
+- **Rejected / alternatives:** Returning 500 on retry-provider-error (Ternary's suggested assertion) — throws away a finished first summary.
+- **Consequences:** Coverage names RateLimitError/429 and InternalServerError/500 as keep-first, matching the Verifier's named failure modes.
 - **Revisit when:** a retry error should fail closed instead of keeping a heading-less summary.
 - **Approved by:** agent, directed by the TAB-149 send-back on PR #115

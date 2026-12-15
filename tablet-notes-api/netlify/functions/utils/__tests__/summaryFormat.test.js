@@ -230,6 +230,26 @@ test('completeWithHeadingRetry keeps the first summary when the retry is aborted
   assert.equal(result.content, NARRATIVE);
 });
 
+test('completeWithHeadingRetry keeps the first summary when the retry throws', async () => {
+  const calls = [];
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      calls.push(attempt);
+      if (attempt === 2) {
+        const err = new Error('provider unavailable');
+        err.name = 'APIError';
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.deepEqual(calls, [1, 2]);
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'failed');
+  assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.message, 'provider unavailable');
+});
+
 test('completeWithHeadingRetry keeps the first summary when the retry throws 429', async () => {
   const result = await completeWithHeadingRetry({
     generate: async (attempt) => {
@@ -242,8 +262,9 @@ test('completeWithHeadingRetry keeps the first summary when the retry throws 429
     }
   });
   assert.equal(result.retried, false);
-  assert.equal(result.retrySkipped, 'error');
+  assert.equal(result.retrySkipped, 'failed');
   assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.status, 429);
 });
 
 test('completeWithHeadingRetry keeps the first summary when the retry throws 5xx', async () => {
@@ -259,8 +280,9 @@ test('completeWithHeadingRetry keeps the first summary when the retry throws 5xx
     }
   });
   assert.equal(result.retried, false);
-  assert.equal(result.retrySkipped, 'error');
+  assert.equal(result.retrySkipped, 'failed');
   assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.status, 500);
 });
 
 test('the retry instruction names every missing heading and None stated', () => {
