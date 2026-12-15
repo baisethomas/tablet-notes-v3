@@ -51,7 +51,7 @@ Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. 
 
 ## Next
 
-1. The next release must bump `MARKETING_VERSION` to 1.0.2 or higher before archiving.
+1. Ship 1.0.2 (TAB-136). The bump to `MARKETING_VERSION` 1.0.2 is on `baise/tab-136-ship-102-version-bump-privacy-details`; archive only after it merges. Owner steps left: device checks (items 6 and 7 below, the TAB-147 upload copy, the TAB-133 events in Firebase's debug view), App Store privacy details and policy for usage data, What's New, then archive, upload and submit. PR #117 (TAB-153) is held until the build ships, by the owner's choice.
 2. Watch the owner's daily health check for the first real purchase and for the new build's note-save behavior.
 3. Backlog, roughly in order: TAB-103 step 2 (retire the legacy processing path once the durable pipeline has soaked), TAB-33, then TAB-102/104/105 (low).
 4. The redesign is the next large piece of work. It is planned in the Linear project "Tablet Notes redesign", one issue per release: TAB-128 (1.0.2 foundations), TAB-129 (1.1, the daily page as home and the new visual system), TAB-130 (1.2), TAB-131 (1.3), TAB-132 (1.4), plus TAB-133 (usage events) and TAB-136 (ship 1.0.2). TAB-127 is the plan review. TAB-134 and TAB-137 were canceled; do not revive them. All are Backlog; nothing is started in code. Read the issue and the project's documents before planning, the scope was re-cut with the owner on 2026-11-23. Visual direction "D" with a gold accent was chosen from a throwaway prototype (verdict on TAB-128). The prototype lives untracked at `prototypes/redesign-2026-11/` as the visual reference for release 1.1; never commit it (it holds sermon transcript excerpts) and delete it once 1.1 is built.
