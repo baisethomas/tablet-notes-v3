@@ -9,6 +9,7 @@ const {
   createSuccessResponse
 } = require('./utils/security');
 const { withLogging } = require('./utils/logger');
+const { createChatCompletion } = require('./utils/chatCompletion');
 
 // Circuit breaker for OpenAI API
 const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second timeout
@@ -97,7 +98,7 @@ exports.handler = withLogging('chat', async (event, context) => {
 
       // Use circuit breaker for OpenAI call
       const response = await openAIBreaker.execute(async () => {
-        return await openai.chat.completions.create({
+        return await createChatCompletion(openai, {
           model: CHAT_MODEL,
           messages: [
             {
@@ -110,7 +111,7 @@ exports.handler = withLogging('chat', async (event, context) => {
             },
           ],
           temperature: 0.7,
-          max_tokens: 500,
+          maxOutputTokens: 500,
           response_format: { type: 'json_object' },
         });
       });
@@ -170,11 +171,11 @@ exports.handler = withLogging('chat', async (event, context) => {
 
     // Call OpenAI with circuit breaker
     const response = await openAIBreaker.execute(async () => {
-      return await openai.chat.completions.create({
+      return await createChatCompletion(openai, {
         model: CHAT_MODEL,
         messages,
         temperature: 0.7,
-        max_tokens: 1000,
+        maxOutputTokens: 1000,
       });
     });
 

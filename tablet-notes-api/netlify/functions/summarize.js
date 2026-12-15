@@ -19,6 +19,7 @@ const {
   headingRetryAllowed
 } = require('./utils/summaryFormat');
 const { buildSummarizeSystemPrompt } = require('./utils/summarizePrompt');
+const { createChatCompletion } = require('./utils/chatCompletion');
 
 // Circuit breaker for OpenAI API
 const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second timeout
@@ -278,10 +279,10 @@ exports.handler = withLogging('summarize', async (event, context) => {
 
     const work = (async () => {
       const createCompletion = (messages) => openAIBreaker.execute(() =>
-        openai.chat.completions.create({
+        createChatCompletion(openai, {
           model: SUMMARY_MODEL,
           messages,
-          max_tokens: maxTokens,
+          maxOutputTokens: maxTokens,
           temperature
         }, { signal: abort.signal }).catch((err) => {
           // The abort is our deadline, not an OpenAI failure. Mark it so

@@ -41,7 +41,10 @@ function loadSummarize() {
   const cap = Number(mustMatch(src, /const SUMMARY_MAX_TOKENS = (\d+);/, 'summarize max_tokens')[1]);
   mustMatch(src, /const maxTokens = SUMMARY_MAX_TOKENS;/, 'summarize uses SUMMARY_MAX_TOKENS');
   mustMatch(src, /const temperature = tone === 'formal' \? 0\.3 : tone === 'academic' \? 0\.2 : 0\.7;/, 'summarize temperature');
-  mustMatch(src, /max_tokens: maxTokens,\s*temperature\b/, 'summarize request parameters');
+  // Production names the cap maxOutputTokens and utils/chatCompletion.js sends it
+  // to OpenAI as max_completion_tokens (TAB-152). `params` below keeps max_tokens
+  // because this harness talks to OpenRouter, which takes that name.
+  mustMatch(src, /maxOutputTokens: maxTokens,\s*temperature\b/, 'summarize request parameters');
   const prodModel = mustMatch(src, /const SUMMARY_MODEL = ['"]([^'"]+)['"]/, 'summarize model')[1];
   mustMatch(src, /model:\s*SUMMARY_MODEL/, 'summarize request model');
 
