@@ -13,6 +13,7 @@ const { withLogging } = require('./utils/logger');
 const { getSubscriptionState } = require('./utils/subscriptionTier');
 const { secretMatches } = require('./utils/processingJobs');
 const {
+  boldHashHeadings,
   missingRequiredHeadings,
   completeWithHeadingRetry,
   buildRetryUserMessage,
@@ -361,7 +362,8 @@ exports.handler = withLogging('summarize', async (event, context) => {
       });
     }
     const completion = headingResult.completion;
-    const fullContent = headingResult.content;
+    // Before the title is read, so a "# TITLE:" line is recognised too.
+    const fullContent = boldHashHeadings(headingResult.content);
 
     // Extract title from the response
     let title = null;

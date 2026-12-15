@@ -162,11 +162,12 @@ final class Sermon {
     }
 
     static func makeSummaryPreview(from text: String) -> String {
-        let collapsedWhitespace = text.replacingOccurrences(
-            of: "\\s+",
-            with: " ",
-            options: .regularExpression
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Drops heading marks ("##" standing alone) and bold marks. "#23" stays.
+        let collapsedWhitespace = text
+            .replacingOccurrences(of: "**", with: "")
+            .split(whereSeparator: \.isWhitespace)
+            .filter { word in !word.allSatisfy { $0 == "#" } }
+            .joined(separator: " ")
 
         if collapsedWhitespace.isEmpty {
             return "Summary available"

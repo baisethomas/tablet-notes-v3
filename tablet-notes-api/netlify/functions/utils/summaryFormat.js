@@ -137,6 +137,30 @@ function requiredHeadingInLine(line) {
   return classifyNormalizedName(normalizeHeadingName(text));
 }
 
+/**
+ * Rewrites "## Heading" lines as "**Heading**" (TAB-154).
+ *
+ * The prompt asks for bold headings, but gpt-6-luna often answers with "##".
+ * App versions up to 1.0.2 strip "**" and print "##" as typed, so this is the
+ * only fix that reaches them. "## Key Points: text" keeps its text outside the
+ * bold, because the app reads "**Key Points:** text" as a section.
+ */
+function boldHashHeadings(text) {
+  return String(text || '').replace(
+    /^[ \t]*#{1,6}[ \t]+(.*?)[ \t]*\r?$/gm,
+    (line, raw) => {
+      const heading = raw.replace(/\*\*/g, '').replace(/[ \t]+#+$/, '').trim();
+      if (!heading) return line;
+      const colon = heading.indexOf(':');
+      const rest = colon === -1 ? '' : heading.slice(colon + 1).trim();
+      if (rest && classifyNormalizedName(normalizeHeadingName(heading.slice(0, colon)))) {
+        return `**${heading.slice(0, colon).trim()}:** ${rest}`;
+      }
+      return `**${heading}**`;
+    }
+  );
+}
+
 function missingRequiredHeadings(text) {
   const found = new Set();
   for (const line of String(text || '').split(/\r?\n/)) {
@@ -209,6 +233,7 @@ module.exports = {
   REQUIRED_HEADINGS,
   MANDATORY_SCRIPTURE_REFERENCES_INSTRUCTION,
   REQUIRED_HEADING_QUALITY_CHECK,
+  boldHashHeadings,
   missingRequiredHeadings,
   hasRequiredHeadings,
   buildRetryUserMessage,

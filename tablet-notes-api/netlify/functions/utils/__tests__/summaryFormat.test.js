@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const {
   REQUIRED_HEADINGS,
+  boldHashHeadings,
   missingRequiredHeadings,
   hasRequiredHeadings,
   completeWithHeadingRetry,
@@ -308,4 +309,24 @@ test('the production system prompt interpolates the heading contract', () => {
   for (const heading of REQUIRED_HEADINGS) {
     assert.match(prompt, new RegExp(heading));
   }
+});
+
+test('boldHashHeadings rewrites every hash heading as a bold line', () => {
+  const input = '# TITLE: Hope\n\n## Main Scripture Text\nRomans 8:28\n### **Key Points** (3) ##\r\n- Trust';
+  assert.equal(
+    boldHashHeadings(input),
+    '**TITLE: Hope**\n\n**Main Scripture Text**\nRomans 8:28\n**Key Points (3)**\n- Trust'
+  );
+});
+
+test('boldHashHeadings keeps text that shares a line with a known heading outside the bold', () => {
+  assert.equal(boldHashHeadings('## Key Points: Trust God.'), '**Key Points:** Trust God.');
+  assert.equal(boldHashHeadings('### Point 1: Trust God'), '**Point 1: Trust God**');
+});
+
+test('boldHashHeadings leaves everything else alone', () => {
+  assert.equal(boldHashHeadings(SECTIONED_BASIC), SECTIONED_BASIC);
+  const prose = 'Hymn #23 was sung.\n#blessed\n- ## not a heading\n##';
+  assert.equal(boldHashHeadings(prose), prose);
+  assert.equal(boldHashHeadings(null), '');
 });
