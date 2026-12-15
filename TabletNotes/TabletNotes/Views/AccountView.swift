@@ -946,6 +946,7 @@ struct PrivacyPolicyView: View {
                             bullets: [
                                 "Usage Data: App usage patterns, feature usage, and performance metrics",
                                 "Device Information: Device type, operating system version, app version",
+                                "Device ID: An identifier for your app installation, used for analytics and app functionality",
                                 "Technical Data: Crash reports and error logs, linked to your account ID so we can investigate problems"
                             ]
                         )
