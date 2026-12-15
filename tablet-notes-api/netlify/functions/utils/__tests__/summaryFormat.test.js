@@ -321,6 +321,7 @@ test('boldHashHeadings rewrites every hash heading as a bold line', () => {
 
 test('boldHashHeadings keeps text that shares a line with a known heading outside the bold', () => {
   assert.equal(boldHashHeadings('## Key Points: Trust God.'), '**Key Points:** Trust God.');
+  assert.equal(boldHashHeadings('## **Key Points** Trust God.'), '**Key Points** Trust God.');
   assert.equal(boldHashHeadings('### Point 1: Trust God'), '**Point 1: Trust God**');
 });
 

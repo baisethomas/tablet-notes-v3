@@ -33,7 +33,7 @@ Hope is not denial. Hope is disciplined remembrance.
 `;
 
 // The same summary with the "##" headings gpt-6-luna writes (TAB-154).
-const HASHED = SECTIONED.replace(/\*\*(.+?)\*\*/g, '## $1');
+const HASHED = `# ${SECTIONED.replace(/\*\*(.+?)\*\*/g, '## $1')}`;
 
 const openaiCalls = [];
 const openaiRequests = [];

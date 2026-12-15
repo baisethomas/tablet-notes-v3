@@ -151,6 +151,14 @@ function boldHashHeadings(text) {
     (line, raw) => {
       const heading = raw.replace(/\*\*/g, '').replace(/[ \t]+#+$/, '').trim();
       if (!heading) return line;
+      // "## **Key Points** text": the bold already ends where the heading does.
+      if (
+        /^\*\*[^*]+\*\*[ \t]+\S/.test(raw) &&
+        requiredHeadingInLine(raw) &&
+        !requiredHeadingInLine(heading)
+      ) {
+        return raw;
+      }
       const colon = heading.indexOf(':');
       const rest = colon === -1 ? '' : heading.slice(colon + 1).trim();
       if (rest && classifyNormalizedName(normalizeHeadingName(heading.slice(0, colon)))) {
