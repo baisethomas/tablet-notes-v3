@@ -57,6 +57,21 @@ function MockOpenAI() {
             err.name = 'APIError';
             throw err;
           }
+          if (mode === 'retry-429' && openaiCalls.length === 2) {
+            const err = new Error('429 Rate limit exceeded. Please try again in 1.23s');
+            err.name = 'RateLimitError';
+            err.code = 'rate_limit_exceeded';
+            err.status = 429;
+            err.response = { status: 429, statusText: 'Too Many Requests' };
+            throw err;
+          }
+          if (mode === 'retry-5xx' && openaiCalls.length === 2) {
+            const err = new Error('Internal server error');
+            err.name = 'InternalServerError';
+            err.status = 500;
+            err.response = { status: 500, statusText: 'Internal Server Error' };
+            throw err;
+          }
           // Production aborts only when the wall timer fires, and that
           // rejection is synchronous. The SDK's abort error arrives later.
           if (mode === 'wall-retry' && openaiCalls.length === 2) {
@@ -181,7 +196,13 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
   const abortSecond = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
   const providerError = report.statusCode === 500 && report.callCount === 1 && report.errorMessage === 'provider unavailable';
   const wallRetry = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
-  const ok = mode === 'abort-first' ? abortFirst : mode === 'abort-second' ? abortSecond : mode === 'provider-error' ? providerError : mode === 'wall-retry' ? wallRetry : happy;
+  const retryKeptFirst = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
+  const ok = mode === 'abort-first' ? abortFirst
+    : mode === 'abort-second' ? abortSecond
+    : mode === 'provider-error' ? providerError
+    : mode === 'wall-retry' ? wallRetry
+    : mode === 'retry-429' || mode === 'retry-5xx' ? retryKeptFirst
+    : happy;
   process.exit(ok ? 0 : 1);
 })().catch((err) => {
   process.stderr.write(`${err && err.stack ? err.stack : err}\n`);

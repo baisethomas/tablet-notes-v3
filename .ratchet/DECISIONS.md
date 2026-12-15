@@ -414,3 +414,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Production and the harness reader (`lib/prompt.js`) both see `gpt-6-luna` and 5000. A future eval warns that the config baseline is still `gpt-4o-mini`. A summary whose first call takes 30s or more is stored without a heading retry.
 - **Revisit when:** a later run shows p95 over 45s, any generation over 55s, or chat output past the 500/1000 caps.
 - **Approved by:** agent, within the TAB-149 brief Baise approved on 2026-12-13
+
+### D-20261215-0140-heading-retry-keeps-first-on-error — A heading retry that throws keeps the first summary
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-15
+- **Decision:** If the TAB-120 heading retry fails after a completed first generation, `/api/summarize` returns that first summary (200), not a 429/5xx/500. `completeWithHeadingRetry` records `retrySkipped: 'error'` for a provider throw and still records `aborted` for a deadline. A failure on the first generation is unchanged (no summary to keep). The circuit breaker still counts the retry's provider error.
+- **Why:** Ternary on `f330c86` (PR #115) flagged the path; the Verifier marked it NOT VERIFIED. A 429 or 5xx on the rewrite was discarding a summary the user already had, the same loss the deadline path was already forbidden from causing.
+- **Rejected / alternatives:** Returning 500 on retry-provider-error (Ternary's suggested assertion) — throws away a finished first summary. Catching only 429/5xx and rethrowing other retry errors — same user-visible loss for a network blip. Changing the model, the 5000-token cap, or the 55s/25s budget — out of scope for this send-back.
+- **Consequences:** A heading-miss summary can be stored without the rewrite when OpenAI rate-limits or 5xxs the second call. The first-call error path still fails the request.
+- **Revisit when:** a retry error should fail closed instead of keeping a heading-less summary.
+- **Approved by:** agent, directed by the TAB-149 send-back on PR #115

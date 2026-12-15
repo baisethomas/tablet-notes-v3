@@ -90,3 +90,19 @@ test('summarize.js keeps the first summary when the heading retry is aborted', (
   assert.equal(report.success, true);
   assert.match(report.summary, /warm conversation/);
 });
+
+test('summarize.js keeps the first summary when the heading retry throws 429', () => {
+  const report = runHandler('retry-429');
+  assert.equal(report.statusCode, 200, JSON.stringify(report));
+  assert.equal(report.callCount, 2);
+  assert.equal(report.success, true);
+  assert.match(report.summary, /warm conversation/);
+});
+
+test('summarize.js keeps the first summary when the heading retry throws 5xx', () => {
+  const report = runHandler('retry-5xx');
+  assert.equal(report.statusCode, 200, JSON.stringify(report));
+  assert.equal(report.callCount, 2);
+  assert.equal(report.success, true);
+  assert.match(report.summary, /warm conversation/);
+});

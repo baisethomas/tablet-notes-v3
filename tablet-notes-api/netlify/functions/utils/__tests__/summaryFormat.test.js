@@ -230,6 +230,39 @@ test('completeWithHeadingRetry keeps the first summary when the retry is aborted
   assert.equal(result.content, NARRATIVE);
 });
 
+test('completeWithHeadingRetry keeps the first summary when the retry throws 429', async () => {
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      if (attempt === 2) {
+        const err = new Error('429 Rate limit exceeded');
+        err.status = 429;
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'error');
+  assert.equal(result.content, NARRATIVE);
+});
+
+test('completeWithHeadingRetry keeps the first summary when the retry throws 5xx', async () => {
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      if (attempt === 2) {
+        const err = new Error('Internal server error');
+        err.status = 500;
+        err.response = { status: 500 };
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'error');
+  assert.equal(result.content, NARRATIVE);
+});
+
 test('the retry instruction names every missing heading and None stated', () => {
   const message = buildRetryUserMessage(['Scripture References', 'Key Points']);
   assert.match(message, /Scripture References/);

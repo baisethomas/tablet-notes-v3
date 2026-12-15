@@ -175,9 +175,9 @@ function buildRetryUserMessage(missing) {
  * @returns {Promise<{ content: string, retried: boolean, missing: string[], retrySkipped?: string }>}
  *
  * `allowRetry` returning false keeps the first summary (`retrySkipped: 'remaining'`).
- * A second attempt that throws `{ summaryBudgetExhausted: true }` does the same
- * with `retrySkipped: 'aborted'`, so a deadline mid-retry does not discard the
- * first summary.
+ * A second attempt that throws keeps the first summary too: `aborted` when the
+ * error is `{ summaryBudgetExhausted: true }`, otherwise `error` (a 429 or 5xx
+ * on the retry must not discard a summary the first call already produced).
  */
 async function completeWithHeadingRetry({ generate, allowRetry }) {
   const first = await generate(1);
@@ -192,10 +192,8 @@ async function completeWithHeadingRetry({ generate, allowRetry }) {
     const second = await generate(2);
     return { content: second, retried: true, missing };
   } catch (err) {
-    if (err && err.summaryBudgetExhausted) {
-      return { content: first, retried: false, missing, retrySkipped: 'aborted' };
-    }
-    throw err;
+    const reason = err && err.summaryBudgetExhausted ? 'aborted' : 'error';
+    return { content: first, retried: false, missing, retrySkipped: reason };
   }
 }
 
