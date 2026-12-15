@@ -304,6 +304,8 @@ exports.handler = withLogging('summarize', async (event, context) => {
           floorMs: HEADING_RETRY_FLOOR_MS
         }),
         generate: async (attempt) => {
+          // firstContent is assigned only after attempt 1 returns. phase
+          // becomes 'retry' only here, so the wall timer can read it.
           if (attempt === 2) phase = 'retry';
           try {
             const messages = attempt === 1

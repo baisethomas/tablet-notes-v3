@@ -438,3 +438,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Coverage names RateLimitError/429 and InternalServerError/500 as keep-first, matching the Verifier's named failure modes.
 - **Revisit when:** a retry error should fail closed instead of keeping a heading-less summary.
 - **Approved by:** agent, directed by the TAB-149 send-back on PR #115
+
+### D-20261215-0155-deadline-aborts-do-not-open-the-breaker — A 55s summarize abort does not open the circuit breaker
+
+- **Status:** accepted
+- **Impact:** low
+- **Date:** 2026-12-15
+- **Decision:** A summarize deadline abort does not count as a circuit-breaker failure. That covers `APIUserAbortError`, `AbortError`, and the 55s wall timer. A slow-model episode returns 408 on each call and does not trip the 5-failure threshold. A provider error still counts. This confirms the alternative already rejected in D-20261215-0135.
+- **Why:** Ternary on `e6f3046` (PR #115) asked for that sentence in the decision record. The old `withTimeout` sat outside the breaker, so this is the same counting rule, not a new one.
+- **Rejected / alternatives:** Count deadline aborts toward opening the breaker — a burst of slow calls would open it and fail later requests that might still finish.
+- **Consequences:** Sustained slowness is a per-request 408, not an open breaker. Provider 429/5xx on the first call still opens it.
+- **Revisit when:** a slow-model incident shows the per-request 408 is not enough protection.
+- **Approved by:** agent, answering Ternary on PR #115
