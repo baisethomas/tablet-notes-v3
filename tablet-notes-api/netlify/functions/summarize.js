@@ -239,14 +239,23 @@ exports.handler = withLogging('summarize', async (event, context) => {
     const temperature = tone === 'formal' ? 0.3 : tone === 'academic' ? 0.2 : 0.7;
     const deadline = Date.now() + SUMMARY_BUDGET_MS;
     const abort = new AbortController();
-    const budgetTimer = setTimeout(() => abort.abort(), SUMMARY_BUDGET_MS);
+    // Name only. A provider error that surfaces after the timer has fired is
+    // still a provider error, so the breaker can count it.
     const isAbort = (err) => Boolean(
-      abort.signal.aborted
-      || (err && (err.name === 'APIUserAbortError' || err.name === 'AbortError'))
+      err && (err.name === 'APIUserAbortError' || err.name === 'AbortError')
     );
+    // The signal asks the SDK to stop the request. This timer rejects the
+    // handler at 55s even if the SDK ignores the signal, which is what
+    // withTimeout used to guarantee.
+    let wallTimer;
+    const wall = new Promise((_, reject) => {
+      wallTimer = setTimeout(() => {
+        abort.abort();
+        reject(new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`));
+      }, SUMMARY_BUDGET_MS);
+    });
 
-    let headingResult;
-    try {
+    const work = (async () => {
       const createCompletion = (messages) => openAIBreaker.execute(() =>
         openai.chat.completions.create({
           model: SUMMARY_MODEL,
@@ -314,9 +323,18 @@ exports.handler = withLogging('summarize', async (event, context) => {
           reason: result.retrySkipped
         });
       }
-      headingResult = { ...result, completion: lastCompletion };
+      return { ...result, completion: lastCompletion };
+    })();
+    // If the wall timer wins, work may still reject later. Swallow that so
+    // it is not an unhandled rejection. The race below still sees work's
+    // own rejection when work finishes first.
+    work.catch(() => {});
+
+    let headingResult;
+    try {
+      headingResult = await Promise.race([work, wall]);
     } finally {
-      clearTimeout(budgetTimer);
+      clearTimeout(wallTimer);
     }
     const completion = headingResult.completion;
     const fullContent = headingResult.content;

@@ -52,6 +52,11 @@ function MockOpenAI() {
             err.name = 'APIUserAbortError';
             throw err;
           }
+          if (mode === 'provider-error') {
+            const err = new Error('provider unavailable');
+            err.name = 'APIError';
+            throw err;
+          }
           const content = openaiCalls.length === 1 ? NARRATIVE : SECTIONED;
           return {
             choices: [{ message: { content } }],
@@ -157,7 +162,8 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     report.sameRequest;
   const abortFirst = report.statusCode === 408 && report.callCount === 1 && typeof report.errorMessage === 'string' && report.errorMessage.includes('timed out');
   const abortSecond = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
-  const ok = mode === 'abort-first' ? abortFirst : mode === 'abort-second' ? abortSecond : happy;
+  const providerError = report.statusCode === 500 && report.callCount === 1 && report.errorMessage === 'provider unavailable';
+  const ok = mode === 'abort-first' ? abortFirst : mode === 'abort-second' ? abortSecond : mode === 'provider-error' ? providerError : happy;
   process.exit(ok ? 0 : 1);
 })().catch((err) => {
   process.stderr.write(`${err && err.stack ? err.stack : err}\n`);

@@ -65,6 +65,13 @@ test('summarize.js returns 408 when the first completion is aborted', () => {
   assert.match(report.errorMessage, /timed out/);
 });
 
+test('summarize.js does not report a provider error as a timeout', () => {
+  const report = runHandler('provider-error');
+  assert.equal(report.statusCode, 500);
+  assert.equal(report.callCount, 1);
+  assert.equal(report.errorMessage, 'provider unavailable');
+});
+
 test('summarize.js keeps the first summary when the heading retry is aborted', () => {
   const report = runHandler('abort-second');
   assert.equal(report.statusCode, 200);
