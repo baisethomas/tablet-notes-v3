@@ -2,7 +2,7 @@
  * Required-heading contract for `/api/summarize` (TAB-120, option 2).
  *
  * The prompt already asks every tier for a fixed set of sections, but
- * gpt-4o-mini at the default temperature often returns narrative prose and
+ * at the default temperature the model often returns narrative prose and
  * drops Scripture References. The planner (`SummaryDocument` on the client)
  * then has nothing to schedule.
  *
@@ -150,6 +150,15 @@ function hasRequiredHeadings(text) {
   return missingRequiredHeadings(text).length === 0;
 }
 
+/**
+ * A heading retry is a second full completion. It is allowed only when the
+ * time left until `deadline` is at least `floorMs`, so the pair can finish
+ * inside the caller's budget.
+ */
+function headingRetryAllowed({ now, deadline, floorMs }) {
+  return deadline - now >= floorMs;
+}
+
 function buildRetryUserMessage(missing) {
   const listed = (missing && missing.length ? missing : REQUIRED_HEADINGS).join(', ');
   return (
@@ -162,17 +171,38 @@ function buildRetryUserMessage(missing) {
 }
 
 /**
- * @param {{ generate: (attempt: 1 | 2) => Promise<string> }} opts
- * @returns {Promise<{ content: string, retried: boolean, missing: string[] }>}
+ * @param {{ generate: (attempt: 1 | 2) => Promise<string>, allowRetry?: () => boolean }} opts
+ * @returns {Promise<{ content: string, retried: boolean, missing: string[], retrySkipped?: string }>}
+ *
+ * `allowRetry` returning false keeps the first summary (`retrySkipped: 'remaining'`).
+ * A second attempt that throws keeps the first summary too: `aborted` when the
+ * error is `{ summaryBudgetExhausted: true }`, otherwise `error` (a 429 or 5xx
+ * on the retry must not discard a summary the first call already produced).
  */
-async function completeWithHeadingRetry({ generate }) {
+async function completeWithHeadingRetry({ generate, allowRetry }) {
   const first = await generate(1);
   const missing = missingRequiredHeadings(first);
   if (missing.length === 0) {
     return { content: first, retried: false, missing: [] };
   }
-  const second = await generate(2);
-  return { content: second, retried: true, missing };
+  if (typeof allowRetry === 'function' && !allowRetry()) {
+    return { content: first, retried: false, missing, retrySkipped: 'remaining' };
+  }
+  try {
+    const second = await generate(2);
+    return { content: second, retried: true, missing };
+  } catch (err) {
+    // A retry that does not finish must not discard the summary already in
+    // hand. Deadline aborts are marked separately from a provider failure,
+    // which the circuit breaker has already counted.
+    return {
+      content: first,
+      retried: false,
+      missing,
+      retrySkipped: err && err.summaryBudgetExhausted ? 'aborted' : 'failed',
+      retryError: err
+    };
+  }
 }
 
 module.exports = {
@@ -182,5 +212,6 @@ module.exports = {
   missingRequiredHeadings,
   hasRequiredHeadings,
   buildRetryUserMessage,
+  headingRetryAllowed,
   completeWithHeadingRetry
 };

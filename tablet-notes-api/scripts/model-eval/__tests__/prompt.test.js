@@ -41,9 +41,9 @@ test("the production summary prompt carries a hostile service type as text", () 
 
 test('the prompts and parameters are read from the production functions', () => {
   const s = loadSummarize();
-  assert.deepEqual(s.params, { max_tokens: 2000, temperature: 0.7 });
+  assert.deepEqual(s.params, { max_tokens: 5000, temperature: 0.7 });
   assert.equal(s.timeoutMs, 55000);
-  assert.equal(s.prodModel, 'gpt-4o-mini');
+  assert.equal(s.prodModel, 'gpt-6-luna');
   // The system message is the one production builds, including the TAB-120
   // rule that the Scripture References heading is always present.
   const { buildSummarizeSystemPrompt } = require('../../../netlify/functions/utils/summarizePrompt');

@@ -6,12 +6,13 @@ const {
   missingRequiredHeadings,
   hasRequiredHeadings,
   completeWithHeadingRetry,
+  headingRetryAllowed,
   buildRetryUserMessage,
   MANDATORY_SCRIPTURE_REFERENCES_INSTRUCTION
 } = require('../summaryFormat');
 const { buildSummarizeSystemPrompt } = require('../summarizePrompt');
 
-// TAB-120: gpt-4o-mini at temperature 0.7 often returns narrative prose and
+// TAB-120: at temperature 0.7 the model often returns narrative prose and
 // drops Scripture References. Option 2 (smallest that can meet 20/20): the
 // response contract always includes the required headings, validation checks
 // them, and a miss retries once.
@@ -180,6 +181,108 @@ test('completeWithHeadingRetry returns the second response even if it is still m
   assert.equal(result.retried, true);
   assert.equal(result.content, NARRATIVE);
   assert.ok(result.missing.includes('Scripture References'));
+});
+
+test('heading retry is allowed after the confirming-run max and refused when under 25s remain', () => {
+  const start = 1_000_000;
+  const deadline = start + 55000;
+  const floorMs = 25000;
+  // confirm-gpt6-luna max summary latency was 24582 ms, leaving 30418 ms.
+  assert.equal(headingRetryAllowed({ now: start + 24582, deadline, floorMs }), true);
+  // Exactly the floor still starts the retry. One millisecond under does not.
+  assert.equal(headingRetryAllowed({ now: start + 30000, deadline, floorMs }), true);
+  assert.equal(headingRetryAllowed({ now: start + 30001, deadline, floorMs }), false);
+  // The pre-confirmation p95 of about 35s would not leave a full second call.
+  assert.equal(headingRetryAllowed({ now: start + 35000, deadline, floorMs }), false);
+});
+
+test('completeWithHeadingRetry keeps the first summary when the budget cannot hold a retry', async () => {
+  const calls = [];
+  const result = await completeWithHeadingRetry({
+    allowRetry: () => false,
+    generate: async (attempt) => {
+      calls.push(attempt);
+      return NARRATIVE;
+    }
+  });
+  assert.deepEqual(calls, [1]);
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'remaining');
+  assert.equal(result.content, NARRATIVE);
+});
+
+test('completeWithHeadingRetry keeps the first summary when the retry is aborted', async () => {
+  const calls = [];
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      calls.push(attempt);
+      if (attempt === 2) {
+        const err = new Error('Operation timed out after 55000ms');
+        err.summaryBudgetExhausted = true;
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.deepEqual(calls, [1, 2]);
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'aborted');
+  assert.equal(result.content, NARRATIVE);
+});
+
+test('completeWithHeadingRetry keeps the first summary when the retry throws', async () => {
+  const calls = [];
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      calls.push(attempt);
+      if (attempt === 2) {
+        const err = new Error('provider unavailable');
+        err.name = 'APIError';
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.deepEqual(calls, [1, 2]);
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'failed');
+  assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.message, 'provider unavailable');
+});
+
+test('completeWithHeadingRetry keeps the first summary when the retry throws 429', async () => {
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      if (attempt === 2) {
+        const err = new Error('429 Rate limit exceeded');
+        err.status = 429;
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'failed');
+  assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.status, 429);
+});
+
+test('completeWithHeadingRetry keeps the first summary when the retry throws 5xx', async () => {
+  const result = await completeWithHeadingRetry({
+    generate: async (attempt) => {
+      if (attempt === 2) {
+        const err = new Error('Internal server error');
+        err.status = 500;
+        err.response = { status: 500 };
+        throw err;
+      }
+      return NARRATIVE;
+    }
+  });
+  assert.equal(result.retried, false);
+  assert.equal(result.retrySkipped, 'failed');
+  assert.equal(result.content, NARRATIVE);
+  assert.equal(result.retryError.status, 500);
 });
 
 test('the retry instruction names every missing heading and None stated', () => {

@@ -5,7 +5,6 @@ const { Validator, LIMITS } = require('./utils/validator');
 const { 
   handleCORS, 
   createAuthMiddleware, 
-  withTimeout,
   CircuitBreaker,
   createErrorResponse,
   createSuccessResponse
@@ -16,12 +15,31 @@ const { secretMatches } = require('./utils/processingJobs');
 const {
   missingRequiredHeadings,
   completeWithHeadingRetry,
-  buildRetryUserMessage
+  buildRetryUserMessage,
+  headingRetryAllowed
 } = require('./utils/summaryFormat');
 const { buildSummarizeSystemPrompt } = require('./utils/summarizePrompt');
 
 // Circuit breaker for OpenAI API
 const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second timeout
+
+// TAB-149 confirming run (confirm-gpt6-luna, 24 summaries): finish_reason stop,
+// max completion 3574 tokens, max reasoning 1552, max latency 24582 ms, none
+// over 55s. 12 of 24 exceeded 2000 tokens and 5 of 24 exceeded 3000, so every
+// length tier uses 5000. A lower cap truncates a summary this run finished.
+const SUMMARY_MODEL = 'gpt-6-luna';
+const SUMMARY_MAX_TOKENS = 5000;
+function envMs(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+// Netlify's synchronous limit is 60s and cannot be raised. Stay under it.
+// The env overrides exist so a test can fire the deadline without waiting 55s.
+const SUMMARY_BUDGET_MS = envMs('SUMMARIZE_BUDGET_MS', 55000);
+// A heading retry is a second completion. Reserve the slowest confirming-run
+// call (24.6s, rounded up) so two of those still fit in 55s.
+const HEADING_RETRY_FLOOR_MS = envMs('SUMMARIZE_RETRY_FLOOR_MS', 25000);
 
 exports.handler = withLogging('summarize', async (event, context) => {
   const logger = event.logger;
@@ -174,7 +192,7 @@ exports.handler = withLogging('summarize', async (event, context) => {
     });
 
     logger.apiCall('OpenAI', 'chat.completions.create', {
-      model: 'gpt-4o-mini',
+      model: SUMMARY_MODEL,
       textLength: sanitizedText.length,
       type: actualServiceType,
       userId: user.id
@@ -204,9 +222,14 @@ exports.handler = withLogging('summarize', async (event, context) => {
       transcriptLength: text.length
     });
 
-    // Create completion with circuit breaker and timeout.
+    // Create completion with circuit breaker and a 55s abort.
     // TAB-120: if the first response is missing required headings, retry once
-    // inside the same 55s budget. The public response shape is unchanged.
+    // inside that same budget. The public response shape is unchanged.
+    // Streaming is not used: netlify.toml's streaming path is 26s on some
+    // plans, and this run's p95 was 24.1s. A background function would change
+    // the response the app and the reaper wait on. The retry starts only when
+    // HEADING_RETRY_FLOOR_MS remains; if the deadline hits during the retry,
+    // the first summary is kept.
     const summarizeMessages = [
           {
             role: "system",
@@ -218,29 +241,73 @@ exports.handler = withLogging('summarize', async (event, context) => {
           }
     ];
 
-    const maxTokens = length === 'short' ? 1000 : length === 'long' ? 3000 : 2000;
+    const maxTokens = SUMMARY_MAX_TOKENS;
     const temperature = tone === 'formal' ? 0.3 : tone === 'academic' ? 0.2 : 0.7;
-
-    const createCompletion = (messages) => openAIBreaker.execute(() =>
-      openai.chat.completions.create({
-        model: 'gpt-4o-mini',
-        messages,
-        max_tokens: maxTokens,
-        temperature
-      })
+    const deadline = Date.now() + SUMMARY_BUDGET_MS;
+    const abort = new AbortController();
+    // Name only. A provider error that surfaces after the timer has fired is
+    // still a provider error, so the breaker can count it.
+    const isAbort = (err) => Boolean(
+      err && (err.name === 'APIUserAbortError' || err.name === 'AbortError')
     );
+    // The signal asks the SDK to stop the request. This timer ends the
+    // handler at 55s even if the SDK ignores the signal. If a heading retry
+    // is in flight, the timer keeps the first summary instead of rejecting:
+    // the timer's reject would otherwise beat the SDK's async abort error
+    // and throw that summary away.
+    let phase = 'first';
+    let firstContent = '';
+    let lastCompletion = null;
+    let wallTimer;
+    const wall = new Promise((resolve, reject) => {
+      wallTimer = setTimeout(() => {
+        abort.abort();
+        if (phase === 'retry' && firstContent) {
+          resolve({
+            content: firstContent,
+            completion: lastCompletion,
+            retried: false,
+            missing: missingRequiredHeadings(firstContent),
+            retrySkipped: 'aborted'
+          });
+          return;
+        }
+        reject(new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`));
+      }, SUMMARY_BUDGET_MS);
+    });
 
-    // Netlify's synchronous execution limit is 60s (not configurable).
-    // The previous 120s budget could never be honored. Abort just under
-    // the platform ceiling so the client gets a clean, retryable 408
-    // instead of an opaque 502. First attempt and one heading retry share
-    // this budget.
-    const completionWithTimeout = withTimeout(
-      async () => {
-        let firstContent = '';
-        let lastCompletion = null;
-        const result = await completeWithHeadingRetry({
-          generate: async (attempt) => {
+    const work = (async () => {
+      const createCompletion = (messages) => openAIBreaker.execute(() =>
+        openai.chat.completions.create({
+          model: SUMMARY_MODEL,
+          messages,
+          max_tokens: maxTokens,
+          temperature
+        }, { signal: abort.signal }).catch((err) => {
+          // The abort is our deadline, not an OpenAI failure. Mark it so
+          // the breaker does not count it (the old withTimeout sat outside
+          // the breaker and did not count it either).
+          if (isAbort(err)) {
+            const wrapped = new Error(err && err.message ? err.message : 'aborted');
+            wrapped.name = err && err.name ? err.name : 'AbortError';
+            wrapped.circuitNeutral = true;
+            throw wrapped;
+          }
+          throw err;
+        })
+      );
+
+      const result = await completeWithHeadingRetry({
+        allowRetry: () => headingRetryAllowed({
+          now: Date.now(),
+          deadline,
+          floorMs: HEADING_RETRY_FLOOR_MS
+        }),
+        generate: async (attempt) => {
+          // firstContent is assigned only after attempt 1 returns. phase
+          // becomes 'retry' only here, so the wall timer can read it.
+          if (attempt === 2) phase = 'retry';
+          try {
             const messages = attempt === 1
               ? summarizeMessages
               : [
@@ -252,21 +319,46 @@ exports.handler = withLogging('summarize', async (event, context) => {
             const content = lastCompletion.choices[0].message.content;
             if (attempt === 1) firstContent = content;
             return content;
+          } catch (err) {
+            if (attempt === 2 && isAbort(err)) {
+              const budgetErr = new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`);
+              budgetErr.summaryBudgetExhausted = true;
+              throw budgetErr;
+            }
+            if (isAbort(err)) {
+              throw new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`);
+            }
+            throw err;
           }
-        });
-        if (result.retried) {
-          logger.info('Summary missing required headings; retried once', {
-            userId: user.id,
-            missing: result.missing,
-            secondMissing: missingRequiredHeadings(result.content)
-          });
         }
-        return { ...result, completion: lastCompletion };
-      },
-      55000
-    );
+      });
+      return { ...result, completion: lastCompletion };
+    })();
+    // If the wall timer wins, work may still reject later. Swallow that so
+    // it is not an unhandled rejection. The race below still sees work's
+    // own rejection when work finishes first.
+    work.catch(() => {});
 
-    const headingResult = await completionWithTimeout();
+    let headingResult;
+    try {
+      headingResult = await Promise.race([work, wall]);
+    } finally {
+      clearTimeout(wallTimer);
+    }
+    if (headingResult.retried) {
+      logger.info('Summary missing required headings; retried once', {
+        userId: user.id,
+        missing: headingResult.missing,
+        secondMissing: missingRequiredHeadings(headingResult.content)
+      });
+    } else if (headingResult.retrySkipped) {
+      logger.info('Summary missing required headings; kept the first summary', {
+        userId: user.id,
+        missing: headingResult.missing,
+        reason: headingResult.retrySkipped,
+        retryError: headingResult.retryError && headingResult.retryError.message
+      });
+    }
     const completion = headingResult.completion;
     const fullContent = headingResult.content;
 
@@ -356,7 +448,7 @@ exports.handler = withLogging('summarize', async (event, context) => {
       title: title,
       summaryLength: summary.length,
       tokensUsed: completion.usage?.total_tokens,
-      model: 'gpt-4o-mini'
+      model: SUMMARY_MODEL
     });
 
     const responseData = {

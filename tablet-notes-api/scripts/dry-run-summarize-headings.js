@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * TAB-120 heading dry-run. Calls gpt-4o-mini with the production summarize
- * prompt and the one-retry heading validator. Does not write to prod, does
+ * TAB-120 heading dry-run. Calls gpt-6-luna with the production summarize
+ * prompt, the 5000-token cap, and the one-retry heading validator. Does not write to prod, does
  * not call Netlify, and does not print secrets.
  *
  *   OPENAI_API_KEY=... node scripts/dry-run-summarize-headings.js \
@@ -129,9 +129,9 @@ Headings: ${REQUIRED_HEADINGS.join(', ')}`);
               { role: 'user', content: buildRetryUserMessage(missingRequiredHeadings(firstContent)) }
             ];
         const completion = await openai.chat.completions.create({
-          model: 'gpt-4o-mini',
+          model: 'gpt-6-luna',
           messages,
-          max_tokens: 2000,
+          max_tokens: 5000,
           temperature: 0.7
         });
         const content = completion.choices[0].message.content || '';
