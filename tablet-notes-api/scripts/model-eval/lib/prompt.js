@@ -38,16 +38,18 @@ function loadSummarize() {
   // summarize.js still builds its system message from it, with these inputs.
   mustMatch(src, /role:\s*"system",\s*content:\s*buildSummarizeSystemPrompt\(\{ userTier, serviceType: actualServiceType \}\)/, 'summarize system prompt');
   mustMatch(src, /content:\s*`Please summarize this \$\{actualServiceType\} text: \$\{sanitizedText\}`/, 'summarize user message');
-  mustMatch(src, /const maxTokens = length === 'short' \? 1000 : length === 'long' \? 3000 : 2000;/, 'summarize max_tokens');
+  const cap = Number(mustMatch(src, /const SUMMARY_MAX_TOKENS = (\d+);/, 'summarize max_tokens')[1]);
+  mustMatch(src, /const maxTokens = SUMMARY_MAX_TOKENS;/, 'summarize uses SUMMARY_MAX_TOKENS');
   mustMatch(src, /const temperature = tone === 'formal' \? 0\.3 : tone === 'academic' \? 0\.2 : 0\.7;/, 'summarize temperature');
   mustMatch(src, /max_tokens: maxTokens,\s*temperature\b/, 'summarize request parameters');
-  const prodModel = mustMatch(src, /openai\.chat\.completions\.create\(\{\s*model:\s*['"]([^'"]+)['"]/, 'summarize model')[1];
+  const prodModel = mustMatch(src, /const SUMMARY_MODEL = ['"]([^'"]+)['"]/, 'summarize model')[1];
+  mustMatch(src, /model:\s*SUMMARY_MODEL/, 'summarize request model');
 
   return {
     prodModel,
-    // Defaults the iOS client gets (it sends only text + serviceType):
-    // length=medium -> 2000 tokens, tone=conversational -> 0.7.
-    params: { max_tokens: 2000, temperature: 0.7 },
+    // Defaults the iOS client gets (it sends only text + serviceType).
+    // Every length tier uses SUMMARY_MAX_TOKENS. Tone conversational -> 0.7.
+    params: { max_tokens: cap, temperature: 0.7 },
     timeoutMs: 55000,
     // The eval sends this first request only. Production (TAB-120) asks once
     // more when the first reply lacks a required heading; a candidate here
@@ -64,6 +66,8 @@ function loadSummarize() {
 
 function loadChat() {
   const src = fs.readFileSync(path.join(FN, 'chat.js'), 'utf8');
+  mustMatch(src, /const CHAT_MODEL = ['"]([^'"]+)['"]/, 'chat model');
+  mustMatch(src, /model:\s*CHAT_MODEL/, 'chat request model');
   const system = mustMatch(src, /const SYSTEM_PROMPT = `([\s\S]*?)`;/, 'chat system prompt')[1];
   const qTpl = mustMatch(src, /content:\s*`(Generate \$\{count\} thought-provoking questions[\s\S]*?)`,/, 'question prompt')[1];
   mustMatch(src, /content:\s*`Sermon context:\\n\$\{contextText\}\\n\\nGenerate \$\{count\} questions\.`/, 'question user message');

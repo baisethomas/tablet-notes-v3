@@ -5,7 +5,6 @@ const { Validator, LIMITS } = require('./utils/validator');
 const { 
   handleCORS, 
   createAuthMiddleware, 
-  withTimeout,
   CircuitBreaker,
   createErrorResponse,
   createSuccessResponse
@@ -16,12 +15,25 @@ const { secretMatches } = require('./utils/processingJobs');
 const {
   missingRequiredHeadings,
   completeWithHeadingRetry,
-  buildRetryUserMessage
+  buildRetryUserMessage,
+  headingRetryAllowed
 } = require('./utils/summaryFormat');
 const { buildSummarizeSystemPrompt } = require('./utils/summarizePrompt');
 
 // Circuit breaker for OpenAI API
 const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second timeout
+
+// TAB-149 confirming run (confirm-gpt6-luna, 24 summaries): finish_reason stop,
+// max completion 3574 tokens, max reasoning 1552, max latency 24582 ms, none
+// over 55s. 12 of 24 exceeded 2000 tokens and 5 of 24 exceeded 3000, so every
+// length tier uses 5000. A lower cap truncates a summary this run finished.
+const SUMMARY_MODEL = 'gpt-6-luna';
+const SUMMARY_MAX_TOKENS = 5000;
+// Netlify's synchronous limit is 60s and cannot be raised. Stay under it.
+const SUMMARY_BUDGET_MS = 55000;
+// A heading retry is a second completion. Reserve the slowest confirming-run
+// call (24.6s, rounded up) so two of those still fit in 55s.
+const HEADING_RETRY_FLOOR_MS = 25000;
 
 exports.handler = withLogging('summarize', async (event, context) => {
   const logger = event.logger;
@@ -174,7 +186,7 @@ exports.handler = withLogging('summarize', async (event, context) => {
     });
 
     logger.apiCall('OpenAI', 'chat.completions.create', {
-      model: 'gpt-4o-mini',
+      model: SUMMARY_MODEL,
       textLength: sanitizedText.length,
       type: actualServiceType,
       userId: user.id
@@ -204,9 +216,14 @@ exports.handler = withLogging('summarize', async (event, context) => {
       transcriptLength: text.length
     });
 
-    // Create completion with circuit breaker and timeout.
+    // Create completion with circuit breaker and a 55s abort.
     // TAB-120: if the first response is missing required headings, retry once
-    // inside the same 55s budget. The public response shape is unchanged.
+    // inside that same budget. The public response shape is unchanged.
+    // Streaming is not used: netlify.toml's streaming path is 26s on some
+    // plans, and this run's p95 was 24.1s. A background function would change
+    // the response the app and the reaper wait on. The retry starts only when
+    // HEADING_RETRY_FLOOR_MS remains; if the deadline hits during the retry,
+    // the first summary is kept.
     const summarizeMessages = [
           {
             role: "system",
@@ -218,29 +235,37 @@ exports.handler = withLogging('summarize', async (event, context) => {
           }
     ];
 
-    const maxTokens = length === 'short' ? 1000 : length === 'long' ? 3000 : 2000;
+    const maxTokens = SUMMARY_MAX_TOKENS;
     const temperature = tone === 'formal' ? 0.3 : tone === 'academic' ? 0.2 : 0.7;
-
-    const createCompletion = (messages) => openAIBreaker.execute(() =>
-      openai.chat.completions.create({
-        model: 'gpt-4o-mini',
-        messages,
-        max_tokens: maxTokens,
-        temperature
-      })
+    const deadline = Date.now() + SUMMARY_BUDGET_MS;
+    const abort = new AbortController();
+    const budgetTimer = setTimeout(() => abort.abort(), SUMMARY_BUDGET_MS);
+    const isAbort = (err) => Boolean(
+      abort.signal.aborted
+      || (err && (err.name === 'APIUserAbortError' || err.name === 'AbortError'))
     );
 
-    // Netlify's synchronous execution limit is 60s (not configurable).
-    // The previous 120s budget could never be honored. Abort just under
-    // the platform ceiling so the client gets a clean, retryable 408
-    // instead of an opaque 502. First attempt and one heading retry share
-    // this budget.
-    const completionWithTimeout = withTimeout(
-      async () => {
-        let firstContent = '';
-        let lastCompletion = null;
-        const result = await completeWithHeadingRetry({
-          generate: async (attempt) => {
+    let headingResult;
+    try {
+      const createCompletion = (messages) => openAIBreaker.execute(() =>
+        openai.chat.completions.create({
+          model: SUMMARY_MODEL,
+          messages,
+          max_tokens: maxTokens,
+          temperature
+        }, { signal: abort.signal })
+      );
+
+      let firstContent = '';
+      let lastCompletion = null;
+      const result = await completeWithHeadingRetry({
+        allowRetry: () => headingRetryAllowed({
+          now: Date.now(),
+          deadline,
+          floorMs: HEADING_RETRY_FLOOR_MS
+        }),
+        generate: async (attempt) => {
+          try {
             const messages = attempt === 1
               ? summarizeMessages
               : [
@@ -252,21 +277,36 @@ exports.handler = withLogging('summarize', async (event, context) => {
             const content = lastCompletion.choices[0].message.content;
             if (attempt === 1) firstContent = content;
             return content;
+          } catch (err) {
+            if (attempt === 2 && isAbort(err)) {
+              const budgetErr = new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`);
+              budgetErr.summaryBudgetExhausted = true;
+              throw budgetErr;
+            }
+            if (isAbort(err)) {
+              throw new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`);
+            }
+            throw err;
           }
-        });
-        if (result.retried) {
-          logger.info('Summary missing required headings; retried once', {
-            userId: user.id,
-            missing: result.missing,
-            secondMissing: missingRequiredHeadings(result.content)
-          });
         }
-        return { ...result, completion: lastCompletion };
-      },
-      55000
-    );
-
-    const headingResult = await completionWithTimeout();
+      });
+      if (result.retried) {
+        logger.info('Summary missing required headings; retried once', {
+          userId: user.id,
+          missing: result.missing,
+          secondMissing: missingRequiredHeadings(result.content)
+        });
+      } else if (result.retrySkipped) {
+        logger.info('Summary missing required headings; kept the first summary', {
+          userId: user.id,
+          missing: result.missing,
+          reason: result.retrySkipped
+        });
+      }
+      headingResult = { ...result, completion: lastCompletion };
+    } finally {
+      clearTimeout(budgetTimer);
+    }
     const completion = headingResult.completion;
     const fullContent = headingResult.content;
 
@@ -356,7 +396,7 @@ exports.handler = withLogging('summarize', async (event, context) => {
       title: title,
       summaryLength: summary.length,
       tokensUsed: completion.usage?.total_tokens,
-      model: 'gpt-4o-mini'
+      model: SUMMARY_MODEL
     });
 
     const responseData = {

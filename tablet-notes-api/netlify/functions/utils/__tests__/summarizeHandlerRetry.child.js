@@ -33,13 +33,19 @@ Hope is not denial. Hope is disciplined remembrance.
 `;
 
 const openaiCalls = [];
+const openaiRequests = [];
 
 function MockOpenAI() {
   return {
     chat: {
       completions: {
-        create: async ({ messages }) => {
-          openaiCalls.push(messages);
+        create: async (body, options) => {
+          openaiCalls.push(body.messages);
+          openaiRequests.push({
+            model: body.model,
+            max_tokens: body.max_tokens,
+            hasSignal: Boolean(options && options.signal)
+          });
           const content = openaiCalls.length === 1 ? NARRATIVE : SECTIONED;
           return {
             choices: [{ message: { content } }],
@@ -121,7 +127,11 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     title: body.data && body.data.title,
     secondHasAssistantFirstContent: Boolean(assistant && assistant.content === NARRATIVE),
     secondHasRetryUserMessage: Boolean(lastUser && lastUser.content === retryUser),
-    returnedSectionedSummary: Boolean(body.data && String(body.data.summary).includes('**Brief Summary**'))
+    returnedSectionedSummary: Boolean(body.data && String(body.data.summary).includes('**Brief Summary**')),
+    model: openaiRequests[0] && openaiRequests[0].model,
+    maxTokens: openaiRequests[0] && openaiRequests[0].max_tokens,
+    passedSignal: openaiRequests.every((r) => r.hasSignal),
+    sameRequest: openaiRequests.every((r) => r.model === 'gpt-6-luna' && r.max_tokens === 5000)
   };
 
   process.stdout.write(`${JSON.stringify(report)}\n`);
@@ -131,7 +141,11 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     report.success &&
     report.secondHasAssistantFirstContent &&
     report.secondHasRetryUserMessage &&
-    report.returnedSectionedSummary;
+    report.returnedSectionedSummary &&
+    report.model === 'gpt-6-luna' &&
+    report.maxTokens === 5000 &&
+    report.passedSignal &&
+    report.sameRequest;
   process.exit(ok ? 0 : 1);
 })().catch((err) => {
   process.stderr.write(`${err && err.stack ? err.stack : err}\n`);

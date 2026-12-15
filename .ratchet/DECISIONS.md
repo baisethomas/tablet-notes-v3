@@ -402,3 +402,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** A network blip on Retry does not start a job. The next Retry still re-uploads because the stage is still `failed_permanent`.
 - **Revisit when:** the Storage upload limit is raised, or TAB-124 lands unfinalized-file detection.
 - **Approved by:** agent, directed by Master Chief
+
+### D-20261215-0015-gpt6-luna-summary-budget — Summaries and chat call gpt-6-luna; the heading retry keeps the first summary when 25s do not remain
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-15
+- **Decision:** `summarize`, chat, and suggested questions call `gpt-6-luna`. Every summary length tier uses `max_tokens` 5000. Chat stays at 500 (questions) and 1000 (chat). The summarize call aborts at 55s via an `AbortSignal`. TAB-120's heading retry starts only when at least 25s remain in that budget. If the deadline hits during the retry, the first summary is returned. The harness baseline in `config.json` stays `openai/gpt-4o-mini`. `support-automation` is out of scope.
+- **Why:** Baise approved one confirming run, then the swap (TAB-149). Run `confirm-gpt6-luna` (12 transcripts, 2 generations, two judge vendors) was PASS: quality 79.2 vs 66.7, p95 24.1s, max 24.6s, 0 over 55s. Completion tokens reached 3574 and reasoning 1552, so 1000/2000/3000 all truncate a finished summary. Chat completions stayed at or under 150 tokens and 2.4s. Netlify's synchronous limit is 60s and the streaming path is 26s on some plans, so the call stays synchronous and the retry is what gives way when the budget is short.
+- **Rejected / alternatives:** Model-string-only swap at the old caps — the run, and TAB-138 before it, showed those caps truncate. A background function — changes the response the app and the reaper wait on. Streaming — the 26s streaming ceiling sits on this run's p95. Always retrying inside `withTimeout` — a slow first call plus a retry is killed at 55s and the first summary is discarded. Disabling reasoning — the passing candidate left reasoning on.
+- **Consequences:** Production and the harness reader (`lib/prompt.js`) both see `gpt-6-luna` and 5000. A future eval warns that the config baseline is still `gpt-4o-mini`. A summary whose first call takes 30s or more is stored without a heading retry.
+- **Revisit when:** a later run shows p95 over 45s, any generation over 55s, or chat output past the 500/1000 caps.
+- **Approved by:** agent, within the TAB-149 brief Baise approved on 2026-12-13

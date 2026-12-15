@@ -32,4 +32,8 @@ test('summarize.js retries via OpenAI when the first response is narrative', () 
   assert.equal(report.secondHasAssistantFirstContent, true);
   assert.equal(report.secondHasRetryUserMessage, true);
   assert.equal(report.returnedSectionedSummary, true);
+  assert.equal(report.model, 'gpt-6-luna');
+  assert.equal(report.maxTokens, 5000);
+  assert.equal(report.passedSignal, true);
+  assert.equal(report.sameRequest, true);
 });

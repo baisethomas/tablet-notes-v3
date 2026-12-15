@@ -2,7 +2,7 @@
  * Required-heading contract for `/api/summarize` (TAB-120, option 2).
  *
  * The prompt already asks every tier for a fixed set of sections, but
- * gpt-4o-mini at the default temperature often returns narrative prose and
+ * at the default temperature the model often returns narrative prose and
  * drops Scripture References. The planner (`SummaryDocument` on the client)
  * then has nothing to schedule.
  *
@@ -150,6 +150,15 @@ function hasRequiredHeadings(text) {
   return missingRequiredHeadings(text).length === 0;
 }
 
+/**
+ * A heading retry is a second full completion. It is allowed only when the
+ * time left until `deadline` is at least `floorMs`, so the pair can finish
+ * inside the caller's budget.
+ */
+function headingRetryAllowed({ now, deadline, floorMs }) {
+  return deadline - now >= floorMs;
+}
+
 function buildRetryUserMessage(missing) {
   const listed = (missing && missing.length ? missing : REQUIRED_HEADINGS).join(', ');
   return (
@@ -162,17 +171,32 @@ function buildRetryUserMessage(missing) {
 }
 
 /**
- * @param {{ generate: (attempt: 1 | 2) => Promise<string> }} opts
- * @returns {Promise<{ content: string, retried: boolean, missing: string[] }>}
+ * @param {{ generate: (attempt: 1 | 2) => Promise<string>, allowRetry?: () => boolean }} opts
+ * @returns {Promise<{ content: string, retried: boolean, missing: string[], retrySkipped?: string }>}
+ *
+ * `allowRetry` returning false keeps the first summary (`retrySkipped: 'remaining'`).
+ * A second attempt that throws `{ summaryBudgetExhausted: true }` does the same
+ * with `retrySkipped: 'aborted'`, so a deadline mid-retry does not discard the
+ * first summary.
  */
-async function completeWithHeadingRetry({ generate }) {
+async function completeWithHeadingRetry({ generate, allowRetry }) {
   const first = await generate(1);
   const missing = missingRequiredHeadings(first);
   if (missing.length === 0) {
     return { content: first, retried: false, missing: [] };
   }
-  const second = await generate(2);
-  return { content: second, retried: true, missing };
+  if (typeof allowRetry === 'function' && !allowRetry()) {
+    return { content: first, retried: false, missing, retrySkipped: 'remaining' };
+  }
+  try {
+    const second = await generate(2);
+    return { content: second, retried: true, missing };
+  } catch (err) {
+    if (err && err.summaryBudgetExhausted) {
+      return { content: first, retried: false, missing, retrySkipped: 'aborted' };
+    }
+    throw err;
+  }
 }
 
 module.exports = {
@@ -182,5 +206,6 @@ module.exports = {
   missingRequiredHeadings,
   hasRequiredHeadings,
   buildRetryUserMessage,
+  headingRetryAllowed,
   completeWithHeadingRetry
 };

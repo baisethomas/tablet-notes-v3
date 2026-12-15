@@ -13,6 +13,10 @@ const { withLogging } = require('./utils/logger');
 // Circuit breaker for OpenAI API
 const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second timeout
 
+// TAB-149. Caps stay 500 (questions) and 1000 (chat): the confirming run's
+// chat completions maxed at 150 tokens and 2.4s.
+const CHAT_MODEL = 'gpt-6-luna';
+
 const SYSTEM_PROMPT = `You are a helpful AI assistant for TabletNotes, specializing in helping users understand and engage with sermon content.
 
 STRICT GUIDELINES:
@@ -94,7 +98,7 @@ exports.handler = withLogging('chat', async (event, context) => {
       // Use circuit breaker for OpenAI call
       const response = await openAIBreaker.execute(async () => {
         return await openai.chat.completions.create({
-          model: 'gpt-4o-mini', // Using gpt-4o-mini for cost efficiency and JSON support
+          model: CHAT_MODEL,
           messages: [
             {
               role: 'system',
@@ -167,7 +171,7 @@ exports.handler = withLogging('chat', async (event, context) => {
     // Call OpenAI with circuit breaker
     const response = await openAIBreaker.execute(async () => {
       return await openai.chat.completions.create({
-        model: 'gpt-4o-mini', // Using gpt-4o-mini for cost efficiency while maintaining quality
+        model: CHAT_MODEL,
         messages,
         temperature: 0.7,
         max_tokens: 1000,
