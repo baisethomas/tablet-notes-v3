@@ -34,6 +34,8 @@ test('summarize.js retries via OpenAI when the first response is narrative', () 
   assert.equal(report.returnedSectionedSummary, true);
   assert.equal(report.model, 'gpt-6-luna');
   assert.equal(report.maxTokens, 5000);
+  // gpt-6-luna rejects `max_tokens` on the direct OpenAI API (TAB-152).
+  assert.equal(report.sentLegacyMaxTokens, false);
   assert.equal(report.passedSignal, true);
   assert.equal(report.sameRequest, true);
 });

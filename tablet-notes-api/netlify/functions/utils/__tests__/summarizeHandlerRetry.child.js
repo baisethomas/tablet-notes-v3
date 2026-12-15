@@ -43,7 +43,8 @@ function MockOpenAI() {
           openaiCalls.push(body.messages);
           openaiRequests.push({
             model: body.model,
-            max_tokens: body.max_tokens,
+            max_completion_tokens: body.max_completion_tokens,
+            legacy_max_tokens: body.max_tokens,
             hasSignal: Boolean(options && options.signal)
           });
           const mode = process.env.SUMMARIZE_MOCK || 'retry';
@@ -178,9 +179,10 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     secondHasRetryUserMessage: Boolean(lastUser && lastUser.content === retryUser),
     returnedSectionedSummary: Boolean(body.data && String(body.data.summary).includes('**Brief Summary**')),
     model: openaiRequests[0] && openaiRequests[0].model,
-    maxTokens: openaiRequests[0] && openaiRequests[0].max_tokens,
+    maxTokens: openaiRequests[0] && openaiRequests[0].max_completion_tokens,
+    sentLegacyMaxTokens: openaiRequests.some((r) => r.legacy_max_tokens !== undefined),
     passedSignal: openaiRequests.every((r) => r.hasSignal),
-    sameRequest: openaiRequests.every((r) => r.model === 'gpt-6-luna' && r.max_tokens === 5000),
+    sameRequest: openaiRequests.every((r) => r.model === 'gpt-6-luna' && r.max_completion_tokens === 5000),
     mode,
     errorMessage: body.message || null
   };

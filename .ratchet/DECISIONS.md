@@ -450,3 +450,16 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Sustained slowness is a per-request 408, not an open breaker. Provider 429/5xx on the first call still opens it.
 - **Revisit when:** a slow-model incident shows the per-request 408 is not enough protection.
 - **Approved by:** agent, answering Ternary on PR #115
+
+### D-20261215-0635-openai-requests-shaped-in-one-module — Chat-completion requests are shaped only in `utils/chatCompletion.js`
+
+- **Status:** accepted
+- **Impact:** medium
+- **Date:** 2026-12-15
+- **Decision:** `summarize.js` and both `chat.js` call sites send their OpenAI request through `createChatCompletion` in `utils/chatCompletion.js`. Callers name the output cap `maxOutputTokens`; the module sends it as `max_completion_tokens` and never sends `max_tokens`. A 400 that names `temperature` is retried once without `temperature`, inside the circuit breaker's call, and that model is remembered for the life of the function instance. Every other error is thrown unchanged.
+- **Why:** TAB-152. `gpt-6-luna` on the direct OpenAI API rejects `max_tokens`; every production summary failed from the TAB-149 deploy (2026-12-15 02:14 UTC). The TAB-138 harness and the TAB-149 confirming run reach the model through OpenRouter, which accepts `max_tokens`, so neither exercised the request production sends. Whether the direct API also rejects a non-default `temperature` could not be checked: `OPENAI_API_KEY` is masked in Netlify, and third-party reports disagree.
+- **Rejected / alternatives:** Rename the parameter at the three call sites and keep sending `temperature` unguarded — a second rejected parameter would mean another outage cycle. Drop `temperature` outright — unproven that it is rejected, and it would silently remove the tone-based setting. Revert PR #115 — restores `gpt-4o-mini`, which is retired in January 2027.
+- **Consequences:** If the model rejects `temperature`, the first request on each cold instance costs one extra fast 400, and tone no longer changes sampling. The harness still sends `max_tokens` because OpenRouter takes that name; its results do not prove the direct API accepts a request.
+- **Revisit when:** production logs show whether `[chatCompletion] ... rejected temperature` fires. If it does, remove `temperature` (or set reasoning effort) deliberately; if it never does, the fallback can go.
+- **Approved by:** agent; the fix PR was requested by Baise on 2026-12-14 (PT)
+
