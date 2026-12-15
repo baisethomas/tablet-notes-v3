@@ -109,4 +109,4 @@ Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. 
 - Updated: 2026-12-15 (TAB-149 gpt-6-luna swap after confirming run PASS)
 - By: agent
 - Branch/worktree: `baise/tab-149-gpt-6-luna-swap`
-- Last known-good commit: see `baise/tab-149-gpt-6-luna-swap` [open PR #115]. `cd tablet-notes-api && npm test` 439/439. A deadline during the heading retry returns the first summary (the wall timer was rejecting first and the handler answered 408; that test failed before the fix). A first-call abort is still 408. A provider error is not a timeout. A deadline abort does not open the circuit breaker. No Swift files changed. ios-simulator and Ternary must be read on the head SHA.
+- Last known-good commit: see `baise/tab-149-gpt-6-luna-swap` [open PR #115]. `cd tablet-notes-api && npm test` 441/441. A deadline during the heading retry returns the first summary. A provider error on the retry also keeps the first summary and still counts as a breaker failure. A first-call abort is 408. A provider error on the first call is 500. No Swift files changed. ios-simulator and Ternary are checked on the head SHA.

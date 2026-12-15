@@ -414,3 +414,15 @@ Rules that are already binding text in `docs/OPERATING-MANUAL.md` are not repeat
 - **Consequences:** Production and the harness reader (`lib/prompt.js`) both see `gpt-6-luna` and 5000. A future eval warns that the config baseline is still `gpt-4o-mini`. A summary whose first call takes 30s or more is stored without a heading retry.
 - **Revisit when:** a later run shows p95 over 45s, any generation over 55s, or chat output past the 500/1000 caps.
 - **Approved by:** agent, within the TAB-149 brief Baise approved on 2026-12-13
+
+### D-20261215-0135-failed-heading-retry-keeps-first — A heading retry that throws keeps the first summary
+
+- **Status:** accepted
+- **Impact:** low
+- **Date:** 2026-12-15
+- **Decision:** If the TAB-120 heading retry throws for any reason, `summarize` returns the first summary. A deadline abort is `retrySkipped: aborted`. Any other error is `retrySkipped: failed`. The circuit breaker still counts a non-abort failure. This supplements D-20261215-0015. The 25s floor and the 55s wall are unchanged.
+- **Why:** Ternary on PR #115: a provider error on the second call was discarding a finished first summary and returning 500. The deadline path already kept that summary.
+- **Rejected / alternatives:** Rethrow and return 500 — drops a summary the user can read. Count the deadline abort as a breaker failure — a slow call would open the breaker.
+- **Consequences:** A retry that fails does not replace a heading-incomplete first summary with an error. The log line records the reason and the error message.
+- **Revisit when:** summaries that miss headings need a later re-run instead of being stored.
+- **Approved by:** agent, within the TAB-149 timeout work

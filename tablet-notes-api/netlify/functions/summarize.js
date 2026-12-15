@@ -353,7 +353,8 @@ exports.handler = withLogging('summarize', async (event, context) => {
       logger.info('Summary missing required headings; kept the first summary', {
         userId: user.id,
         missing: headingResult.missing,
-        reason: headingResult.retrySkipped
+        reason: headingResult.retrySkipped,
+        retryError: headingResult.retryError && headingResult.retryError.message
       });
     }
     const completion = headingResult.completion;

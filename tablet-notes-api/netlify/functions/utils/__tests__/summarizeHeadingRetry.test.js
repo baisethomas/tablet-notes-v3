@@ -83,6 +83,13 @@ test('a deadline during the heading retry keeps the first summary', () => {
   assert.match(report.summary, /warm conversation/);
 });
 
+test('summarize.js keeps the first summary when the heading retry hits a provider error', () => {
+  const report = runHandler('provider-retry');
+  assert.equal(report.statusCode, 200);
+  assert.equal(report.callCount, 2);
+  assert.match(report.summary, /warm conversation/);
+});
+
 test('summarize.js keeps the first summary when the heading retry is aborted', () => {
   const report = runHandler('abort-second');
   assert.equal(report.statusCode, 200);
