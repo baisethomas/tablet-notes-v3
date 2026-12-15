@@ -29,11 +29,17 @@ const openAIBreaker = new CircuitBreaker(5, 30000); // 5 failures, 30 second tim
 // length tier uses 5000. A lower cap truncates a summary this run finished.
 const SUMMARY_MODEL = 'gpt-6-luna';
 const SUMMARY_MAX_TOKENS = 5000;
+function envMs(name, fallback) {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
 // Netlify's synchronous limit is 60s and cannot be raised. Stay under it.
-const SUMMARY_BUDGET_MS = 55000;
+// The env overrides exist so a test can fire the deadline without waiting 55s.
+const SUMMARY_BUDGET_MS = envMs('SUMMARIZE_BUDGET_MS', 55000);
 // A heading retry is a second completion. Reserve the slowest confirming-run
 // call (24.6s, rounded up) so two of those still fit in 55s.
-const HEADING_RETRY_FLOOR_MS = 25000;
+const HEADING_RETRY_FLOOR_MS = envMs('SUMMARIZE_RETRY_FLOOR_MS', 25000);
 
 exports.handler = withLogging('summarize', async (event, context) => {
   const logger = event.logger;
@@ -244,13 +250,28 @@ exports.handler = withLogging('summarize', async (event, context) => {
     const isAbort = (err) => Boolean(
       err && (err.name === 'APIUserAbortError' || err.name === 'AbortError')
     );
-    // The signal asks the SDK to stop the request. This timer rejects the
-    // handler at 55s even if the SDK ignores the signal, which is what
-    // withTimeout used to guarantee.
+    // The signal asks the SDK to stop the request. This timer ends the
+    // handler at 55s even if the SDK ignores the signal. If a heading retry
+    // is in flight, the timer keeps the first summary instead of rejecting:
+    // the timer's reject would otherwise beat the SDK's async abort error
+    // and throw that summary away.
+    let phase = 'first';
+    let firstContent = '';
+    let lastCompletion = null;
     let wallTimer;
-    const wall = new Promise((_, reject) => {
+    const wall = new Promise((resolve, reject) => {
       wallTimer = setTimeout(() => {
         abort.abort();
+        if (phase === 'retry' && firstContent) {
+          resolve({
+            content: firstContent,
+            completion: lastCompletion,
+            retried: false,
+            missing: missingRequiredHeadings(firstContent),
+            retrySkipped: 'aborted'
+          });
+          return;
+        }
         reject(new Error(`Operation timed out after ${SUMMARY_BUDGET_MS}ms`));
       }, SUMMARY_BUDGET_MS);
     });
@@ -276,8 +297,6 @@ exports.handler = withLogging('summarize', async (event, context) => {
         })
       );
 
-      let firstContent = '';
-      let lastCompletion = null;
       const result = await completeWithHeadingRetry({
         allowRetry: () => headingRetryAllowed({
           now: Date.now(),
@@ -285,6 +304,7 @@ exports.handler = withLogging('summarize', async (event, context) => {
           floorMs: HEADING_RETRY_FLOOR_MS
         }),
         generate: async (attempt) => {
+          if (attempt === 2) phase = 'retry';
           try {
             const messages = attempt === 1
               ? summarizeMessages
@@ -310,19 +330,6 @@ exports.handler = withLogging('summarize', async (event, context) => {
           }
         }
       });
-      if (result.retried) {
-        logger.info('Summary missing required headings; retried once', {
-          userId: user.id,
-          missing: result.missing,
-          secondMissing: missingRequiredHeadings(result.content)
-        });
-      } else if (result.retrySkipped) {
-        logger.info('Summary missing required headings; kept the first summary', {
-          userId: user.id,
-          missing: result.missing,
-          reason: result.retrySkipped
-        });
-      }
       return { ...result, completion: lastCompletion };
     })();
     // If the wall timer wins, work may still reject later. Swallow that so
@@ -335,6 +342,19 @@ exports.handler = withLogging('summarize', async (event, context) => {
       headingResult = await Promise.race([work, wall]);
     } finally {
       clearTimeout(wallTimer);
+    }
+    if (headingResult.retried) {
+      logger.info('Summary missing required headings; retried once', {
+        userId: user.id,
+        missing: headingResult.missing,
+        secondMissing: missingRequiredHeadings(headingResult.content)
+      });
+    } else if (headingResult.retrySkipped) {
+      logger.info('Summary missing required headings; kept the first summary', {
+        userId: user.id,
+        missing: headingResult.missing,
+        reason: headingResult.retrySkipped
+      });
     }
     const completion = headingResult.completion;
     const fullContent = headingResult.content;

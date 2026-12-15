@@ -38,7 +38,7 @@ test('summarize.js retries via OpenAI when the first response is narrative', () 
   assert.equal(report.sameRequest, true);
 });
 
-function runHandler(mode) {
+function runHandler(mode, extraEnv) {
   const child = path.join(__dirname, 'summarizeHandlerRetry.child.js');
   const result = spawnSync(process.execPath, [child], {
     encoding: 'utf8',
@@ -50,7 +50,8 @@ function runHandler(mode) {
       SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
       ASSEMBLYAI_WEBHOOK_SECRET: 'test-internal-secret',
       LOG_LEVEL: 'ERROR',
-      SUMMARIZE_MOCK: mode
+      SUMMARIZE_MOCK: mode,
+      ...(extraEnv || {})
     }
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -70,6 +71,16 @@ test('summarize.js does not report a provider error as a timeout', () => {
   assert.equal(report.statusCode, 500);
   assert.equal(report.callCount, 1);
   assert.equal(report.errorMessage, 'provider unavailable');
+});
+
+test('a deadline during the heading retry keeps the first summary', () => {
+  const report = runHandler('wall-retry', {
+    SUMMARIZE_BUDGET_MS: '200',
+    SUMMARIZE_RETRY_FLOOR_MS: '50'
+  });
+  assert.equal(report.statusCode, 200, JSON.stringify(report));
+  assert.equal(report.callCount, 2);
+  assert.match(report.summary, /warm conversation/);
 });
 
 test('summarize.js keeps the first summary when the heading retry is aborted', () => {
