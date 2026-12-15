@@ -46,6 +46,12 @@ function MockOpenAI() {
             max_tokens: body.max_tokens,
             hasSignal: Boolean(options && options.signal)
           });
+          const mode = process.env.SUMMARIZE_MOCK || 'retry';
+          if (mode === 'abort-first' || (mode === 'abort-second' && openaiCalls.length === 2)) {
+            const err = new Error('Request was aborted.');
+            err.name = 'APIUserAbortError';
+            throw err;
+          }
           const content = openaiCalls.length === 1 ? NARRATIVE : SECTIONED;
           return {
             choices: [{ message: { content } }],
@@ -114,6 +120,7 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
   );
 
   const body = JSON.parse(response.body || '{}');
+  const mode = process.env.SUMMARIZE_MOCK || 'retry';
   const retryUser = buildRetryUserMessage(missingRequiredHeadings(NARRATIVE));
   const secondMessages = openaiCalls[1] || [];
   const assistant = secondMessages.find((m) => m.role === 'assistant');
@@ -131,11 +138,13 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     model: openaiRequests[0] && openaiRequests[0].model,
     maxTokens: openaiRequests[0] && openaiRequests[0].max_tokens,
     passedSignal: openaiRequests.every((r) => r.hasSignal),
-    sameRequest: openaiRequests.every((r) => r.model === 'gpt-6-luna' && r.max_tokens === 5000)
+    sameRequest: openaiRequests.every((r) => r.model === 'gpt-6-luna' && r.max_tokens === 5000),
+    mode,
+    errorMessage: body.message || null
   };
 
   process.stdout.write(`${JSON.stringify(report)}\n`);
-  const ok =
+  const happy =
     report.statusCode === 200 &&
     report.callCount === 2 &&
     report.success &&
@@ -146,6 +155,9 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
     report.maxTokens === 5000 &&
     report.passedSignal &&
     report.sameRequest;
+  const abortFirst = report.statusCode === 408 && report.callCount === 1 && typeof report.errorMessage === 'string' && report.errorMessage.includes('timed out');
+  const abortSecond = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
+  const ok = mode === 'abort-first' ? abortFirst : mode === 'abort-second' ? abortSecond : happy;
   process.exit(ok ? 0 : 1);
 })().catch((err) => {
   process.stderr.write(`${err && err.stack ? err.stack : err}\n`);

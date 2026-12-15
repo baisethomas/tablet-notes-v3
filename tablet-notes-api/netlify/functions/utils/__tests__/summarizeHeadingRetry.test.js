@@ -37,3 +37,38 @@ test('summarize.js retries via OpenAI when the first response is narrative', () 
   assert.equal(report.passedSignal, true);
   assert.equal(report.sameRequest, true);
 });
+
+function runHandler(mode) {
+  const child = path.join(__dirname, 'summarizeHandlerRetry.child.js');
+  const result = spawnSync(process.execPath, [child], {
+    encoding: 'utf8',
+    timeout: 20000,
+    env: {
+      ...process.env,
+      OPENAI_API_KEY: 'test-openai-key',
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
+      ASSEMBLYAI_WEBHOOK_SECRET: 'test-internal-secret',
+      LOG_LEVEL: 'ERROR',
+      SUMMARIZE_MOCK: mode
+    }
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const lines = result.stdout.trim().split('\n').filter(Boolean);
+  return JSON.parse(lines[lines.length - 1]);
+}
+
+test('summarize.js returns 408 when the first completion is aborted', () => {
+  const report = runHandler('abort-first');
+  assert.equal(report.statusCode, 408);
+  assert.equal(report.callCount, 1);
+  assert.match(report.errorMessage, /timed out/);
+});
+
+test('summarize.js keeps the first summary when the heading retry is aborted', () => {
+  const report = runHandler('abort-second');
+  assert.equal(report.statusCode, 200);
+  assert.equal(report.callCount, 2);
+  assert.equal(report.success, true);
+  assert.match(report.summary, /warm conversation/);
+});

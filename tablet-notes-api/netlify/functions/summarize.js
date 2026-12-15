@@ -253,7 +253,18 @@ exports.handler = withLogging('summarize', async (event, context) => {
           messages,
           max_tokens: maxTokens,
           temperature
-        }, { signal: abort.signal })
+        }, { signal: abort.signal }).catch((err) => {
+          // The abort is our deadline, not an OpenAI failure. Mark it so
+          // the breaker does not count it (the old withTimeout sat outside
+          // the breaker and did not count it either).
+          if (isAbort(err)) {
+            const wrapped = new Error(err && err.message ? err.message : 'aborted');
+            wrapped.name = err && err.name ? err.name : 'AbortError';
+            wrapped.circuitNeutral = true;
+            throw wrapped;
+          }
+          throw err;
+        })
       );
 
       let firstContent = '';

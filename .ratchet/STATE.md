@@ -109,4 +109,4 @@ Post-launch monitoring. 1.0.1 (build 1) approved and READY_FOR_SALE 2026-09-15. 
 - Updated: 2026-12-15 (TAB-149 gpt-6-luna swap after confirming run PASS)
 - By: agent
 - Branch/worktree: `baise/tab-149-gpt-6-luna-swap`
-- Last known-good commit: b6c2de9, then the STATE tag for [open PR #115]. `cd tablet-notes-api && npm test` 433/433. ios-simulator and Ternary are the PR checks; no Swift files changed.
+- Last known-good commit: see `baise/tab-149-gpt-6-luna-swap` [open PR #115]. `cd tablet-notes-api && npm test` 437/437 after the timeout follow-up (abort of the first call returns 408; a deadline abort does not open the circuit breaker; an aborted heading retry keeps the first summary). ios-simulator on `95ef7ae` passed (run 49430196360). Ternary on that SHA was neutral; the follow-up answers the two warnings. No Swift files changed.

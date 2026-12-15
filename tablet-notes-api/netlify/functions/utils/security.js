@@ -291,7 +291,9 @@ class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure();
+      // A deadline abort is not a provider failure. Counting it would open
+      // the breaker during a slow-model spike and reject the next calls.
+      if (!(error && error.circuitNeutral)) this.onFailure();
       throw error;
     }
   }
