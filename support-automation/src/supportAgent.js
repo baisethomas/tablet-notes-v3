@@ -11,10 +11,25 @@ const VALID_CATEGORIES = new Set([
   'app_store_review'
 ]);
 
+const DEFAULT_MODEL = 'gpt-6-luna';
+
+// Reasoning tokens count against this cap. The TAB-149 run saw up to 1552 of
+// them on summaries; the JSON answer, with its draft reply, needs under 1000.
+const MAX_OUTPUT_TOKENS = 4000;
+
+// Covers every attempt, SDK retries included. The function is killed at 60s
+// (vercel.json), and the fallback draft, note and Linear issue still have to
+// be written after a slow model call is given up on.
+const REQUEST_TIMEOUT_MS = 35000;
+
+// Same rule as tablet-notes-api/netlify/functions/utils/chatCompletion.js,
+// which this separately deployed project cannot import.
+const TEMPERATURE_REJECTED = /Unsupported (?:parameter|value):\s*['"`]?temperature\b/i;
+
 class SupportAgent {
   constructor({
     apiKey = process.env.OPENAI_API_KEY,
-    model = process.env.SUPPORT_AGENT_MODEL || 'gpt-4o-mini',
+    model = process.env.SUPPORT_AGENT_MODEL || DEFAULT_MODEL,
     openAIClient = null
   } = {}) {
     if (!openAIClient && !apiKey) {
@@ -27,7 +42,7 @@ class SupportAgent {
 
   async analyze(context, fallbackTriage) {
     const { productName, supportSignature, agentGuidance } = context;
-    const response = await this.openAIClient.chat.completions.create({
+    const response = await this.createCompletion({
       model: this.model,
       messages: [
         {
@@ -59,13 +74,40 @@ class SupportAgent {
         }
       ],
       temperature: 0.2,
-      max_tokens: 900,
+      max_completion_tokens: MAX_OUTPUT_TOKENS,
       response_format: { type: 'json_object' }
     });
 
-    const content = response.choices?.[0]?.message?.content || '{}';
-    return normalizeAgentDecision(JSON.parse(content), fallbackTriage, context);
+    const choice = response.choices?.[0];
+    if (choice?.finish_reason === 'length') {
+      throw new Error(`${this.model} reply was cut off at ${MAX_OUTPUT_TOKENS} tokens`);
+    }
+    if (!choice?.message?.content) {
+      throw new Error(`${this.model} returned an empty reply`);
+    }
+
+    return normalizeAgentDecision(JSON.parse(choice.message.content), fallbackTriage, context);
   }
+
+  async createCompletion(body) {
+    const completions = this.openAIClient.chat.completions;
+    const options = { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) };
+
+    try {
+      return await completions.create(body, options);
+    } catch (error) {
+      if (!isUnsupportedTemperature(error)) throw error;
+      console.warn(`[supportAgent] ${body.model} rejected temperature; retrying without it`);
+      const { temperature: _dropped, ...withoutTemperature } = body;
+      return completions.create(withoutTemperature, options);
+    }
+  }
+}
+
+function isUnsupportedTemperature(error) {
+  if (error?.status !== 400) return false;
+  if (error.param) return error.param === 'temperature';
+  return TEMPERATURE_REJECTED.test(String(error.message || ''));
 }
 
 function normalizeAgentDecision(rawDecision, fallbackTriage, context) {
