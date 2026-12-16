@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { extractCustomerText } = require('./customerMessageText');
 const {
   buildSubAgentReports,
   sanitizeDraftReplyWithReview,
@@ -42,9 +43,9 @@ function buildSupportContext(conversation) {
     .filter(isCustomerThread)
     .sort((a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0));
   const latestCustomerThread = customerThreads[customerThreads.length - 1] || {};
-  const latestCustomerMessage = cleanText(latestCustomerThread.body || latestCustomerThread.text || '');
+  const latestCustomerMessage = extractCustomerText(latestCustomerThread.body || latestCustomerThread.text || '');
   const allCustomerText = customerThreads
-    .map((thread) => cleanText(thread.body || thread.text || ''))
+    .map((thread) => extractCustomerText(thread.body || thread.text || ''))
     .filter(Boolean)
     .join('\n\n');
   const customer = normalizeCustomer(
@@ -427,22 +428,6 @@ function isCustomerThread(thread) {
   return thread?.type === 'customer' ||
     thread?.type === 'chat' ||
     thread?.createdBy?.type === 'customer';
-}
-
-function cleanText(value) {
-  return String(value || '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 function normalizeCustomer(customer) {
