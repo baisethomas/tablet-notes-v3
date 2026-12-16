@@ -32,6 +32,9 @@ Hope is not denial. Hope is disciplined remembrance.
 - Romans 8:28
 `;
 
+// The same summary with the "##" headings gpt-6-luna writes (TAB-154).
+const HASHED = `# ${SECTIONED.replace(/\*\*(.+?)\*\*/g, '## $1')}`;
+
 const openaiCalls = [];
 const openaiRequests = [];
 
@@ -95,7 +98,7 @@ function MockOpenAI() {
               if (signal) signal.addEventListener('abort', () => setTimeout(fail, 0));
             });
           }
-          const content = openaiCalls.length === 1 ? NARRATIVE : SECTIONED;
+          const content = mode === 'hash-headings' ? HASHED : openaiCalls.length === 1 ? NARRATIVE : SECTIONED;
           return {
             choices: [{ message: { content } }],
             usage: { total_tokens: openaiCalls.length === 1 ? 10 : 20 }
@@ -204,7 +207,9 @@ const transcript = 'The pastor taught from Romans 8:28 that God works all things
   const providerError = report.statusCode === 500 && report.callCount === 1 && report.errorMessage === 'provider unavailable';
   const wallRetry = report.statusCode === 200 && report.callCount === 2 && report.success && typeof report.summary === 'string' && report.summary.includes('warm conversation');
   const retryKeptFirst = wallRetry;
+  const hashHeadings = report.statusCode === 200 && report.callCount === 1 && report.success;
   const ok = mode === 'abort-first' ? abortFirst
+    : mode === 'hash-headings' ? hashHeadings
     : mode === 'abort-second' ? abortSecond
     : mode === 'provider-error' ? providerError
     : mode === 'wall-retry' ? wallRetry

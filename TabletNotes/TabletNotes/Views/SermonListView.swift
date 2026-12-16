@@ -134,7 +134,8 @@ struct SermonRowView: View {
 
     private var previewText: String? {
         if let preview = sermon.summaryPreviewText, !preview.isEmpty {
-            return preview
+            // Cleans previews saved before markdown was stripped from them.
+            return Sermon.makeSummaryPreview(from: preview)
         }
         return sermon.notes.first?.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }

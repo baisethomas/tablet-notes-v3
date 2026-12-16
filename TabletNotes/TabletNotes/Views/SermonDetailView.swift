@@ -781,8 +781,8 @@ struct SermonDetailView: View {
             summaryTextSnapshot = "No summary available."
             return
         }
-        let raw = sermon.summary?.text ?? "No summary available."
-        summaryTextSnapshot = raw.replacingOccurrences(of: "**", with: "")
+        // Keep the markdown: SummaryLayout needs it to find the headings.
+        summaryTextSnapshot = sermon.summary?.text ?? "No summary available."
     }
 
     private func setupAudioSessionForPlayback() {
