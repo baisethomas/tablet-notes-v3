@@ -35,6 +35,8 @@ const replyFormats = {
   'plain text with > markers': ['Thanks, I\'ll update.', '', ATTRIBUTION, ...TESTFLIGHT_EMAIL.map((line) => `&gt; ${line}`)].join('\n'),
   'an attribution wrapped over two lines': ['Thanks, I\'ll update.', 'On Tue, Dec 15, 2026 at 5:14 PM Pat Lee via TestFlight', '&lt;no_reply@example.com&gt; wrote:', ...TESTFLIGHT_EMAIL].join('\n'),
   'Gmail HTML': `<div>Thanks, I'll update.</div><div class="gmail_quote"><div>${ATTRIBUTION}<br></div><blockquote class="gmail_quote"><p>${TESTFLIGHT_EMAIL.join('</p><p>')}</p></blockquote></div>`,
+  'iPhone Mail HTML, with the attribution inside its own quote': `Thanks, I'll update.<div><br><blockquote type="cite">${ATTRIBUTION}<br><br></blockquote></div><blockquote type="cite"><div>${TESTFLIGHT_EMAIL.join('</div><div>')}</div></blockquote>`,
+  'plain text with the attribution marked too': ['Thanks, I\'ll update.', `&gt; ${ATTRIBUTION}`, ...TESTFLIGHT_EMAIL.map((line) => `&gt; ${line}`)].join('\n'),
   'nested HTML quotes': `<p>Thanks, I'll update.</p><p>${ATTRIBUTION}</p><blockquote>Hello<blockquote>${TESTFLIGHT_EMAIL.join('<br>')}</blockquote>It may crash.</blockquote>`,
   'an Outlook original-message divider': ['Thanks, I\'ll update.', '-----Original Message-----', ...TESTFLIGHT_EMAIL].join('\n')
 };
@@ -71,10 +73,22 @@ test('a reply typed below a marked quote is kept', () => {
   const plain = contextFor([ATTRIBUTION, '&gt; How is the update?', '', below].join('\n'));
   const html = contextFor(`<p>${ATTRIBUTION}</p><blockquote>How is the update?</blockquote><p>${below}</p>`);
 
-  for (const context of [plain, html]) {
+  const headerInside = contextFor(`<blockquote>${ATTRIBUTION}<br>How is the update?</blockquote><p>${below}</p>`);
+
+  for (const context of [plain, html, headerInside]) {
     assert.equal(context.latestCustomerMessage, below);
     assert.equal(triageSupportContext(context).priority, 1);
   }
+});
+
+// Accepted limit: with no markers, a reply typed below the quote looks the same
+// as the quoted email, which has blank lines of its own. Keeping it would bring
+// back the false crash. The ticket still gets a draft and a note for a person.
+test('text below an unmarked quote is dropped when there is also text above it', () => {
+  const context = contextFor(['Hi,', ATTRIBUTION, ...TESTFLIGHT_EMAIL, '', 'It crashes.'].join('\n'));
+
+  assert.equal(context.latestCustomerMessage, 'Hi,');
+  assert.equal(triageSupportContext(context).category, 'needs_review');
 });
 
 test('a message that is nothing but a quote is kept whole', () => {

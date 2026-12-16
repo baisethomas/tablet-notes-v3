@@ -4,9 +4,9 @@
 // "crash", so quoted text must go first: Apple's TestFlight footer alone says
 // "Beta versions of apps may crash" (TAB-161).
 //
-// Dropping a real report is worse than keeping a quote, so anything that is
-// not clearly a quoted email stays, and a message that would end up empty is
-// kept whole.
+// Text stays unless a quote header introduces it, and a message that would end
+// up empty is kept whole. One case can drop a customer's words: a reply typed
+// below a quote that has no markers, when there is also text above it.
 
 const ATTRIBUTION = /^On\b.*\b20\d{2}\b.*\bwrote:$/;
 const ATTRIBUTION_TIME = /\d{1,2}:\d{2}/;
@@ -25,26 +25,40 @@ function withoutQuotedEmail(text) {
     const headerLength = quoteHeaderLength(lines, index);
     if (headerLength === 0) continue;
 
+    // iPhone Mail puts the header inside the quote, so every quoted line is marked.
+    if (isMarked(lines[index])) return tidy(lines.filter((line) => !isMarked(line)));
+
     const before = lines.slice(0, index);
     const after = lines.slice(index + headerLength);
     const firstLine = after.find(Boolean) || '';
     // With ">" markers the quote's end is known, so a reply typed below it is
     // kept. Without them, everything under the header is the quoted email.
-    const below = firstLine.startsWith('>') ? after.filter((line) => !line.startsWith('>')) : [];
-    return [...before, ...below].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    const below = isMarked(firstLine) ? after.filter((line) => !isMarked(line)) : [];
+    return tidy([...before, ...below]);
   }
 
   return text;
 }
 
+function isMarked(line) {
+  return line.startsWith('>');
+}
+
+function tidy(lines) {
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** How many lines the quote header at `index` takes up, or 0 if there is none. */
 function quoteHeaderLength(lines, index) {
-  if (ORIGINAL_MESSAGE.test(lines[index])) return 1;
-  if (!lines[index].startsWith('On ')) return 0;
+  const candidates = lines
+    .slice(index, index + ATTRIBUTION_MAX_LINES)
+    .map((line) => line.replace(/^[>\s]+/, ''));
+  if (ORIGINAL_MESSAGE.test(candidates[0])) return 1;
+  if (!candidates[0].startsWith('On ')) return 0;
 
   // Mail apps wrap "On <date>, <name> <address> wrote:" over several lines.
-  for (let length = 1; length <= ATTRIBUTION_MAX_LINES; length += 1) {
-    const header = lines.slice(index, index + length).join(' ');
+  for (let length = 1; length <= candidates.length; length += 1) {
+    const header = candidates.slice(0, length).join(' ');
     if (ATTRIBUTION.test(header) && ATTRIBUTION_TIME.test(header)) return length;
   }
   return 0;
