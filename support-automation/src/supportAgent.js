@@ -86,7 +86,12 @@ class SupportAgent {
       throw new Error(`${this.model} returned an empty reply`);
     }
 
-    return normalizeAgentDecision(JSON.parse(choice.message.content), fallbackTriage, context);
+    const rawDecision = JSON.parse(choice.message.content);
+    if (!hasUsableDecision(rawDecision)) {
+      throw new Error(`${this.model} reply had no usable decision`);
+    }
+
+    return normalizeAgentDecision(rawDecision, fallbackTriage, context);
   }
 
   async createCompletion(body) {
@@ -110,17 +115,16 @@ function isUnsupportedTemperature(error) {
   return TEMPERATURE_REJECTED.test(String(error.message || ''));
 }
 
+// Without a known category, normalizeAgentDecision uses nothing from the reply.
+// Any other missing field is filled from the fallback.
+function hasUsableDecision(rawDecision) {
+  return VALID_CATEGORIES.has(rawDecision?.category);
+}
+
 function normalizeAgentDecision(rawDecision, fallbackTriage, context) {
   const fallbackDraft = buildHelpScoutDraftReply(context, fallbackTriage);
 
-  if (!rawDecision || typeof rawDecision !== 'object') {
-    return {
-      triage: fallbackTriage,
-      draftReply: fallbackDraft
-    };
-  }
-
-  if (!VALID_CATEGORIES.has(rawDecision.category)) {
+  if (!hasUsableDecision(rawDecision)) {
     return {
       triage: fallbackTriage,
       draftReply: fallbackDraft

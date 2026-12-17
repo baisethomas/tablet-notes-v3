@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { SupportAgent } = require('../supportAgent');
+const { runSupportWorkflow } = require('../supportAutomation');
+const { deriveStages } = require('../agentRunRecorder');
 
 const context = {
   productName: 'Tablet Notes',
@@ -126,7 +128,10 @@ for (const [name, error] of [
 for (const [name, response, pattern] of [
   ['an empty reply', completion(''), /empty reply/],
   ['a reply cut off during reasoning', completion('', 'length'), /cut off/],
-  ['a reply cut off mid-answer', completion('{"category":"how_to"', 'length'), /cut off/]
+  ['a reply cut off mid-answer', completion('{"category":"how_to"', 'length'), /cut off/],
+  ['an empty object', completion('{}'), /no usable decision/],
+  ['a null reply', completion('null'), /no usable decision/],
+  ['an unknown category', completion('{"category":"not-real","priority":1}'), /no usable decision/]
 ]) {
   test(`${name} is an error, not a silent fallback`, async () => {
     const openAIClient = fakeOpenAI(() => response);
@@ -134,3 +139,55 @@ for (const [name, response, pattern] of [
     await assert.rejects(new SupportAgent({ openAIClient }).analyze(context, fallbackTriage), pattern);
   });
 }
+
+test('a partial reply keeps its usable fields and fills the rest from the fallback', async () => {
+  const openAIClient = fakeOpenAI(() => completion('{"category":"how_to","priority":4}'));
+
+  const { triage, draftReply } = await new SupportAgent({ openAIClient }).analyze(context, fallbackTriage);
+
+  assert.deepEqual(triage, { ...fallbackTriage, category: 'how_to', priority: 4 });
+  assert.ok(draftReply.length > 20);
+});
+
+test('an empty object still drafts the fallback reply and is recorded as llm:fail', async () => {
+  const supportAgent = new SupportAgent({ openAIClient: fakeOpenAI(() => completion('{}')) });
+  const drafts = [];
+
+  const result = await runSupportWorkflow({
+    eventName: 'convo.created',
+    payload: { id: 123 },
+    helpScoutClient: {
+      getConversation: async () => ({
+        id: 123,
+        subject: 'Question',
+        mailbox: { id: 100 },
+        customer: { id: 456, firstName: 'Jordan', email: 'jordan@example.com' },
+        _embedded: { threads: [{ type: 'customer', body: 'How do I export a note?' }] }
+      }),
+      createDraftReply: async (_conversationId, input) => {
+        drafts.push(input.text);
+        return { id: 999 };
+      },
+      createNote: async () => ({ id: 1000 })
+    },
+    linearClient: { createIssue: async () => ({ id: 'issue-id' }) },
+    supportAgent,
+    config: {
+      inboxRoutes: {
+        100: {
+          productName: 'Tablet Notes',
+          mailboxName: 'TabletNotes-support',
+          supportEmail: 'support@tabletnotes.io',
+          supportSignature: 'Tablet Notes Support',
+          agentGuidance: 'Prioritize lost recordings.',
+          linearTeamId: 'tablet-notes-team'
+        }
+      }
+    }
+  });
+
+  assert.equal(drafts.length, 1);
+  assert.match(drafts[0], /Tablet Notes Support/);
+  assert.match(result.agentError, /no usable decision/);
+  assert.match(deriveStages(result, { llmEnabled: true }), /llm:fail/);
+});
